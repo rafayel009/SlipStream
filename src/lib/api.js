@@ -153,6 +153,7 @@ function cleanWikiValue(v) {
     .replace(/<ref[^/]*\/>/gi, '')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/\{\{convert\|([^|}]+)\|([^|}]+)[^}]*\}\}/gi, '$1 $2')
+    .replace(/\{\{cvt\|([^|}]+)\|([^|}]+)[^}]*\}\}/gi, '$1 $2')
     .replace(/\{\{[Ss]tart date(?: and age)?\|(?:df=yes\|)?(\d{4})(?:\|(\d{1,2}))?(?:\|(\d{1,2}))?[^}]*\}\}/g, (_, y, m, d) =>
       [y, m && String(m).padStart(2, '0'), d && String(d).padStart(2, '0')].filter(Boolean).join('-')
     )
@@ -162,6 +163,9 @@ function cleanWikiValue(v) {
     .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/{{[^}]*}}/g, '')
+    // A stripped template can leave empty parentheses behind, e.g.
+    // "1:20.901 ({{cvt|…}})" → "1:20.901 ()" — drop them, never render "()".
+    .replace(/\(\s*\)/g, '')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
@@ -244,6 +248,8 @@ function parseInfobox(wt) {
     else if (facts.recordYear) parts.push(`(${facts.recordYear})`)
     facts.lapRecord = parts.join(' ')
   }
+  // Never render an empty "()" in the lap record, whatever the infobox held.
+  if (facts.lapRecord) facts.lapRecord = facts.lapRecord.replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim()
   delete facts.recordTime
   delete facts.recordDriver
   delete facts.recordCar
@@ -382,6 +388,17 @@ const TEAM_SHORT = {
 export function shortTeam(name) {
   if (!name) return '—'
   return TEAM_SHORT[name] || name
+}
+
+// Race-control category labels arrive as camelCase ("SessionStatus") and
+// the pill uppercases them, so they read "SESSIONSTATUS". Split them into
+// words first ("Session Status").
+export function humanizeLabel(s) {
+  if (!s) return '—'
+  return String(s)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .trim()
 }
 
 export function relTime(iso) {

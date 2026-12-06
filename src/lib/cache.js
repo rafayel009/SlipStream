@@ -113,28 +113,34 @@ const inflight = new Map()
 async function fetchWithRetry(url, timeoutMs, retries = 2) {
   let delay = 600
   for (let attempt = 0; ; attempt++) {
+    let r
     try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
-      if (!r.ok) {
-        // Rate-limited: honour Retry-After when the server sends one, and
-        // back off much longer than for ordinary failures — hammering a
-        // 429 only extends the ban.
-        if (r.status === 429 && attempt < retries) {
-          const retryAfter = Number(r.headers.get('Retry-After'))
-          const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60000) : 4000 * (attempt + 1)
-          await new Promise((res) => setTimeout(res, wait + Math.random() * 500))
-          continue
-        }
-        throw new Error(`HTTP ${r.status} for ${url}`)
-      }
-      return r
+      r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
     } catch (err) {
       if (attempt >= retries) throw err
-      // A 429 thrown above already waited; a network/timeout failure waits
-      // the normal backoff. (The 429 path never reaches this catch.)
       await new Promise((res) => setTimeout(res, delay))
       delay = Math.round(delay * 2.5)
+      continue
     }
+    if (r.ok) return r
+    // Rate-limited: honour Retry-After when the server sends one, and
+    // back off much longer than for ordinary failures — hammering a
+    // 429 only extends the ban.
+    if (r.status === 429 && attempt < retries) {
+      const retryAfter = Number(r.headers.get('Retry-After'))
+      const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60000) : 4000 * (attempt + 1)
+      await new Promise((res) => setTimeout(res, wait + Math.random() * 500))
+      continue
+    }
+    // A 5xx may clear on its own — retry it. Any other 4xx (e.g. 404 for a
+    // session that has no data yet) will not turn into a success on retry,
+    // so fail fast instead of waiting out the backoffs.
+    if (r.status >= 500 && attempt < retries) {
+      await new Promise((res) => setTimeout(res, delay))
+      delay = Math.round(delay * 2.5)
+      continue
+    }
+    throw new Error(`HTTP ${r.status} for ${url}`)
   }
 }
 

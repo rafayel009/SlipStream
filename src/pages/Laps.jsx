@@ -141,9 +141,16 @@ export function PitStops({ tick }) {
       const { meeting, sessions } = await getFinaleSessions()
       const race = pickSession(sessions, 'Race')
       if (!race) return { race: null, meeting, rows: [], byNum: {} }
+      // Before the race starts OpenF1 has no pit-lane data for the session
+      // and answers 404 — that is "no data yet", not a failure. Catch it
+      // (and a 404 from drivers, defensively) and report empty rows so the
+      // page can say so honestly instead of showing an error box.
       const [drivers, pits] = await Promise.all([
-        openf1.drivers(race.session_key),
-        openf1.pit(race.session_key)
+        openf1.drivers(race.session_key).catch(() => []),
+        openf1.pit(race.session_key).catch((e) => {
+          if (/HTTP 404/.test(String(e?.message || e))) return []
+          throw e
+        })
       ])
       const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
       const rows = [...pits].sort((a, b) => a.lap_number - b.lap_number)
@@ -179,7 +186,11 @@ export function PitStops({ tick }) {
       )}
       {race && rows.length === 0 && (
         <div className="panel">
-          <p style={{ margin: 0 }}>No pit stops recorded in the race yet.</p>
+          <p style={{ margin: 0 }}>
+            {Date.now() < new Date(race.date_start).getTime()
+              ? `No pit stops yet — the race starts at ${dhakaTime(race.date_start, { hour: '2-digit', minute: '2-digit' })} (Dhaka). They will appear here once the race is underway.`
+              : 'No pit stops recorded in the race yet.'}
+          </p>
         </div>
       )}
       {race && rows.length > 0 && (

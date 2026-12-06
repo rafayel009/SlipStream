@@ -58,7 +58,7 @@ export default function Qualifying({ tick }) {
       {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
       <div className="table-wrap">
-        <table className="data compact">
+        <table className="data compact quali-table">
           <thead>
             <tr>
               <th>Pos</th>
@@ -66,7 +66,7 @@ export default function Qualifying({ tick }) {
               <th>Q1</th>
               <th>Q2</th>
               <th>Q3</th>
-              <th>Gap to pole</th>
+              <th>Gap</th>
             </tr>
           </thead>
           <tbody>

@@ -1,4 +1,4 @@
-import { openf1, fmtLap, dhakaTime } from '../lib/api'
+import { openf1, fmtLap, dhakaTime, humanizeLabel } from '../lib/api'
 import { useData } from '../lib/useData'
 import { SectionTitle, Stat, Loading, ErrorBox, StaleNote, DriverTag, TyreBadge } from '../components/ui'
 
@@ -215,7 +215,7 @@ export function TrackStatus({ tick }) {
       <div className="tower">
         {msgs.slice(0, 30).map((m, i) => (
           <div className="tower-row track-row" key={`${m.date}-${i}`}>
-            <span className="track-flag">{m.flag || m.category || '—'}</span>
+            <span className="track-flag">{humanizeLabel(m.flag || m.category)}</span>
             <span className="track-msg">{m.message}</span>
             <span className="tower-gap">
               {dhakaTime(m.date, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}

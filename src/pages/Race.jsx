@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { jolpica, openf1, dhakaTime } from '../lib/api'
-import { SectionTitle, Stat, Chip, Countdown, Loading, ErrorBox, PosChip } from '../components/ui'
+import { jolpica, openf1, dhakaTime, raceGaps, shortTeam, currentTeam } from '../lib/api'
+import { useData } from '../lib/useData'
+import { SectionTitle, Stat, Chip, Countdown, Loading, ErrorBox, PosChip, StaleNote } from '../components/ui'
 import { CALENDAR_2027 } from '../lib/data'
 
 function raceDateTime(r) {
@@ -8,33 +8,27 @@ function raceDateTime(r) {
 }
 
 export default function Race({ tick }) {
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
+  const { data, loading, error, stale, updatedAt, retry } = useData(
+    'race',
+    async () => {
+      const [races, drivers, constructors, last, latest] = await Promise.all([
+        jolpica.schedule(2026),
+        jolpica.driverStandings(2026),
+        jolpica.constructorStandings(2026),
+        jolpica.lastResults(2026),
+        openf1.latestSession().catch(() => null)
+      ])
+      return { races, drivers, constructors, last, latest }
+    },
+    { deps: [tick], ttlMs: 5 * 60 * 1000 }
+  )
 
-  useEffect(() => {
-    let alive = true
-    setErr(null)
-    Promise.all([
-      jolpica.schedule(2026),
-      jolpica.driverStandings(2026),
-      jolpica.constructorStandings(2026),
-      jolpica.lastResults(2026),
-      openf1.latestSession().catch(() => null)
-    ])
-      .then(([races, drivers, constructors, last, latest]) => {
-        if (alive) setData({ races, drivers, constructors, last, latest })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [tick])
-
-  if (err) return <ErrorBox error={err} onRetry={() => window.location.reload()} />
+  if (error && !data) return <ErrorBox error={error} onRetry={retry} />
   if (!data) return <Loading text="Loading race weekend…" />
 
   const { races, drivers, constructors, last, latest } = data
   const now = Date.now()
+  const lastGaps = last ? raceGaps(last.Results) : null
   const upcoming = races.filter((r) => raceDateTime(r) > now - 3 * 3600 * 1000)
   const next = upcoming[0] || null
   const isFinale = next && races[races.length - 1].round === next.round
@@ -47,6 +41,7 @@ export default function Race({ tick }) {
         <h1>Race</h1>
         <p>Live from the season finale — and everything around it.</p>
       </div>
+      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
       {next ? (
         <div className="hero">
@@ -103,7 +98,7 @@ export default function Race({ tick }) {
 
       <SectionTitle right={<a href="#/standings">Full standings →</a>}>Championship snapshot</SectionTitle>
       <div className="grid grid-4">
-        <Stat label="Drivers' champion" value={champion ? `${champion.Driver.familyName}` : '—'} sub={champion ? `${champion.points} pts · ${champion.Constructors[0]?.name || ''}` : ''} accent />
+        <Stat label="Drivers' champion" value={champion ? `${champion.Driver.familyName}` : '—'} sub={champion ? `${champion.points} pts · ${currentTeam(champion)}` : ''} accent />
         <Stat label="Constructors' champion" value={constructors[0]?.Constructor.name || '—'} sub={constructors[0] ? `${constructors[0].points} pts` : ''} />
         <Stat label="P2 drivers" value={drivers[1] ? `${drivers[1].Driver.familyName}` : '—'} sub={drivers[1] ? `${drivers[1].points} pts` : ''} />
         <Stat label="P2 constructors" value={constructors[1]?.Constructor.name || '—'} sub={constructors[1] ? `${constructors[1].points} pts` : ''} />
@@ -116,9 +111,9 @@ export default function Race({ tick }) {
             {last.Results.slice(0, 5).map((r) => (
               <div className="tower-row" key={r.Driver.driverId}>
                 <PosChip pos={r.position} team={r.Constructor.name}>
-                  {r.Driver.givenName} {r.Driver.familyName} · {r.Constructor.name}
+                  {r.Driver.givenName} {r.Driver.familyName} · {shortTeam(r.Constructor.name)}
                 </PosChip>
-                <span className="tower-time">{r.Time?.time || r.status}</span>
+                <span className="tower-time">{lastGaps.get(r.Driver.driverId)}</span>
               </div>
             ))}
           </div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { jolpica, dhakaTime } from '../lib/api'
-import { SectionTitle, Loading } from '../components/ui'
+import { jolpica, fetchJSON, dhakaTime } from '../lib/api'
+import { useData } from '../lib/useData'
+import { SectionTitle, Loading, ErrorBox } from '../components/ui'
 
 const LS_KEY = 'slipstream-alerts-v1'
 
@@ -36,9 +37,16 @@ export default function AppAlerts({ tick }) {
   const [installed, setInstalled] = useState(false)
   const [swReady, setSwReady] = useState(false)
   const [toast, setToast] = useState('')
-  const [schedule, setSchedule] = useState(null)
   const [notifPerm, setNotifPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported')
   const lastNewsLink = useRef(localStorage.getItem('slipstream-last-news') || '')
+  // Session schedule for the alerts table — cached (1 h) like everything
+  // else; on failure it shows an error with Retry instead of pretending
+  // there are no sessions left.
+  const { data: schedule, error: schedErr, retry: schedRetry } = useData(
+    'alerts-schedule-2026',
+    () => jolpica.schedule(2026).then(sessionList),
+    { deps: [tick], ttlMs: 60 * 60 * 1000 }
+  )
 
   useEffect(() => {
     localStorage.setItem(LS_KEY, JSON.stringify(prefs))
@@ -62,24 +70,14 @@ export default function AppAlerts({ tick }) {
     return () => window.removeEventListener('beforeinstallprompt', onPrompt)
   }, [])
 
-  useEffect(() => {
-    let alive = true
-    jolpica
-      .schedule(2026)
-      .then((races) => alive && setSchedule(sessionList(races)))
-      .catch(() => alive && setSchedule([]))
-    return () => {
-      alive = false
-    }
-  }, [])
-
   // News alerts: when enabled, watch /api/news for a headline newer than the
   // last one seen, and fire an in-app + browser notification for it.
+  // The fetch goes through the shared cache (10-minute TTL), so it costs no
+  // extra network when the News page already fetched recently.
   useEffect(() => {
     if (!prefs.newsAlerts) return
     let alive = true
-    fetch('/api/news')
-      .then((r) => r.json())
+    fetchJSON('/api/news')
       .then((d) => {
         if (!alive || !d.items?.length) return
         const newest = d.items[0]
@@ -200,10 +198,11 @@ export default function AppAlerts({ tick }) {
           notifications while SlipStream is open (permission: <b>{notifPerm}</b>).
         </p>
         <div className="note">
-          Plain limit: true background push (alerts while the app is closed) needs VAPID
-          keys and a push server, which this static build does not include. Race and news
-          alerts fire while SlipStream is open, and the schedule below always shows what
-          is coming next.
+          Heads up: alerts only work while SlipStream is open. True background
+          push — alerts while the app is closed — needs VAPID keys and a push
+          server, which this build does not include. Race and news alerts fire
+          while SlipStream is open, and the schedule below always shows what is
+          coming next.
         </div>
 
         <div className="toggle-row">
@@ -245,19 +244,20 @@ export default function AppAlerts({ tick }) {
       </div>
 
       <SectionTitle>Upcoming race alerts</SectionTitle>
-      {schedule === null && <Loading text="Loading session schedule…" />}
+      {schedErr && !schedule && <ErrorBox error={schedErr} onRetry={schedRetry} />}
+      {!schedule && !schedErr && <Loading text="Loading session schedule…" />}
       {schedule && upcomingAlerts.length === 0 && (
         <p className="muted">No further 2026 sessions to alert on. 2027 session times are not published yet — alerts arm once F1 publishes them.</p>
       )}
       {schedule && upcomingAlerts.length > 0 && (
         <div className="table-wrap">
-          <table className="data">
+          <table className="data compact">
             <thead>
               <tr>
                 <th>Session</th>
                 <th>Race</th>
                 <th>Alert at (Dhaka)</th>
-                <th>Starts</th>
+                <th className="hide-phone">Starts</th>
               </tr>
             </thead>
             <tbody>
@@ -273,7 +273,7 @@ export default function AppAlerts({ tick }) {
                       minute: '2-digit'
                     })}
                   </td>
-                  <td className="num">
+                  <td className="num hide-phone">
                     {dhakaTime(new Date(s.at).toISOString(), {
                       day: 'numeric',
                       month: 'short',

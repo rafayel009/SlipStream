@@ -1,21 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
 import { openf1, fmtLap, dhakaTime } from '../lib/api'
-import { SectionTitle, Stat, Loading, ErrorBox, DriverTag, TyreBadge } from '../components/ui'
+import { useData } from '../lib/useData'
+import { SectionTitle, Stat, Loading, ErrorBox, StaleNote, DriverTag, TyreBadge } from '../components/ui'
 
+const LIVE_TTL = 5 * 60 * 1000
+
+// One shared session fetch: every live page reads the same 'latest-session'
+// cache entry, so switching between Driver / Tyre / Track / Weather costs
+// no extra OpenF1 calls while the entry is fresh.
 function useLatestSession(tick) {
-  const [session, setSession] = useState(null)
-  const [err, setErr] = useState(null)
-  useEffect(() => {
-    let alive = true
-    openf1
-      .latestSession()
-      .then((s) => alive && setSession(s))
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [tick])
-  return { session, err }
+  return useData('latest-session', () => openf1.latestSession(), { deps: [tick], ttlMs: LIVE_TTL })
 }
 
 function latestBy(list, key) {
@@ -28,46 +21,49 @@ function latestBy(list, key) {
   return [...map.values()]
 }
 
+function sessionHead(session) {
+  return `${session.session_name} · ${session.circuit_short_name}`
+}
+
 export function DriverStatus({ tick }) {
-  const { session, err: sErr } = useLatestSession(tick)
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
-
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    Promise.all([
-      openf1.drivers(session.session_key),
-      openf1.position(session.session_key),
-      openf1.laps(session.session_key)
-    ])
-      .then(([drivers, pos, laps]) => {
-        if (!alive) return
-        const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
-        const latestPos = latestBy(pos, 'driver_number').sort((a, b) => a.position - b.position)
-        const lapStats = {}
-        for (const l of laps) {
-          if (l.lap_duration == null) continue
-          const s = lapStats[l.driver_number] || { count: 0, best: Infinity, last: null, lastNum: -1 }
-          s.count++
-          if (l.lap_duration < s.best) s.best = l.lap_duration
-          if (l.lap_number > s.lastNum) {
-            s.lastNum = l.lap_number
-            s.last = l.lap_duration
-          }
-          lapStats[l.driver_number] = s
+  const { data: session, error: sErr, stale: sStale, retry: sRetry } = useLatestSession(tick)
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    session ? `drivers:${session.session_key}` : 'drivers:none',
+    async () => {
+      const [drivers, pos, laps] = await Promise.all([
+        openf1.drivers(session.session_key),
+        openf1.position(session.session_key),
+        openf1.laps(session.session_key)
+      ])
+      const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
+      const latestPos = latestBy(pos, 'driver_number').sort((a, b) => a.position - b.position)
+      const lapStats = {}
+      for (const l of laps) {
+        if (l.lap_duration == null) continue
+        const s = lapStats[l.driver_number] || { count: 0, best: Infinity, last: null, lastNum: -1 }
+        s.count++
+        if (l.lap_duration < s.best) s.best = l.lap_duration
+        if (l.lap_number > s.lastNum) {
+          s.lastNum = l.lap_number
+          s.last = l.lap_duration
         }
-        const fastestOverall = Math.min(...Object.values(lapStats).map((s) => s.best).filter(isFinite))
-        setData({ byNum, latestPos, lapStats, fastestOverall })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
+        lapStats[l.driver_number] = s
+      }
+      const fastestOverall = Math.min(...Object.values(lapStats).map((s) => s.best).filter(isFinite))
+      return { byNum, latestPos, lapStats, fastestOverall }
+    },
+    { deps: [session?.session_key], enabled: !!session, ttlMs: LIVE_TTL }
+  )
 
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
+  const errAll = error || sErr
+  if (errAll && !session && !data) return <ErrorBox error={errAll} onRetry={retry || sRetry} />
   if (!session || !data) return <Loading text="Loading driver status…" />
 
   return (
@@ -75,10 +71,11 @@ export function DriverStatus({ tick }) {
       <div className="page-head">
         <h1>Driver status</h1>
         <p>
-          {session.session_name} · {session.circuit_short_name} ·{' '}
+          {sessionHead(session)} ·{' '}
           {dhakaTime(session.date_start, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Dhaka)
         </p>
       </div>
+      {(stale || sStale) && <StaleNote error={errAll} onRetry={retry} updatedAt={updatedAt} />}
       <div className="tower">
         {data.latestPos.map((p) => {
           const d = data.byNum[p.driver_number] || {}
@@ -107,40 +104,39 @@ export function DriverStatus({ tick }) {
 }
 
 export function TyreStatus({ tick }) {
-  const { session, err: sErr } = useLatestSession(tick)
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
+  const { data: session, error: sErr, stale: sStale, retry: sRetry } = useLatestSession(tick)
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    session ? `tyres:${session.session_key}` : 'tyres:none',
+    async () => {
+      const [drivers, stints, pos] = await Promise.all([
+        openf1.drivers(session.session_key),
+        openf1.stints(session.session_key),
+        openf1.position(session.session_key)
+      ])
+      const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
+      const order = Object.fromEntries(latestBy(pos, 'driver_number').map((p) => [p.driver_number, p.position]))
+      const latestStint = {}
+      for (const s of stints) {
+        const prev = latestStint[s.driver_number]
+        if (!prev || s.lap_end > prev.lap_end) latestStint[s.driver_number] = s
+      }
+      const rows = Object.values(latestStint).sort(
+        (a, b) => (order[a.driver_number] || 99) - (order[b.driver_number] || 99)
+      )
+      return { byNum, rows }
+    },
+    { deps: [session?.session_key], enabled: !!session, ttlMs: LIVE_TTL }
+  )
 
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    Promise.all([
-      openf1.drivers(session.session_key),
-      openf1.stints(session.session_key),
-      openf1.position(session.session_key)
-    ])
-      .then(([drivers, stints, pos]) => {
-        if (!alive) return
-        const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
-        const order = Object.fromEntries(latestBy(pos, 'driver_number').map((p) => [p.driver_number, p.position]))
-        const latestStint = {}
-        for (const s of stints) {
-          const prev = latestStint[s.driver_number]
-          if (!prev || s.lap_end > prev.lap_end) latestStint[s.driver_number] = s
-        }
-        const rows = Object.values(latestStint).sort(
-          (a, b) => (order[a.driver_number] || 99) - (order[b.driver_number] || 99)
-        )
-        setData({ byNum, rows })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
-
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
+  const errAll = error || sErr
+  if (errAll && !session && !data) return <ErrorBox error={errAll} onRetry={retry || sRetry} />
   if (!session || !data) return <Loading text="Loading tyre status…" />
 
   return (
@@ -148,9 +144,10 @@ export function TyreStatus({ tick }) {
       <div className="page-head">
         <h1>Tyre status</h1>
         <p>
-          Current stint per driver — {session.session_name} · {session.circuit_short_name}
+          Current stint per driver — {sessionHead(session)}
         </p>
       </div>
+      {(stale || sStale) && <StaleNote error={errAll} onRetry={retry} updatedAt={updatedAt} />}
       <div className="tower">
         {data.rows.map((s) => {
           const d = data.byNum[s.driver_number] || {}
@@ -176,24 +173,25 @@ export function TyreStatus({ tick }) {
 }
 
 export function TrackStatus({ tick }) {
-  const { session, err: sErr } = useLatestSession(tick)
-  const [msgs, setMsgs] = useState(null)
-  const [err, setErr] = useState(null)
+  const { data: session, error: sErr, stale: sStale, retry: sRetry } = useLatestSession(tick)
+  const {
+    data: msgs,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    session ? `track:${session.session_key}` : 'track:none',
+    async () => {
+      const rows = await openf1.raceControl(session.session_key)
+      return [...rows].sort((a, b) => new Date(b.date) - new Date(a.date))
+    },
+    { deps: [session?.session_key], enabled: !!session, ttlMs: LIVE_TTL }
+  )
 
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    openf1
-      .raceControl(session.session_key)
-      .then((rows) => alive && setMsgs([...rows].sort((a, b) => new Date(b.date) - new Date(a.date))))
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
-
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
+  const errAll = error || sErr
+  if (errAll && !session && !msgs) return <ErrorBox error={errAll} onRetry={retry || sRetry} />
   if (!session || !msgs) return <Loading text="Loading track status…" />
 
   const flagged = msgs.find((m) => m.flag)
@@ -204,9 +202,10 @@ export function TrackStatus({ tick }) {
       <div className="page-head">
         <h1>Track status</h1>
         <p>
-          Race control messages — {session.session_name} · {session.circuit_short_name}
+          Race control messages — {sessionHead(session)}
         </p>
       </div>
+      {(stale || sStale) && <StaleNote error={errAll} onRetry={retry} updatedAt={updatedAt} />}
       <div className="panel" style={{ borderLeft: `5px solid ${flagColour}` }}>
         <h3>Current flag: {flagged?.flag || '—'}</h3>
         <p style={{ margin: 0 }}>{flagged?.message || 'No flag message in this session yet.'}</p>
@@ -215,11 +214,9 @@ export function TrackStatus({ tick }) {
       <SectionTitle>Race control feed</SectionTitle>
       <div className="tower">
         {msgs.slice(0, 30).map((m, i) => (
-          <div className="tower-row" key={`${m.date}-${i}`}>
-            <span className="pos-chip">
-              <span className="pos-num" style={{ width: 60, fontSize: 14 }}>{m.flag || m.category || '—'}</span>
-              <span className="pos-body">{m.message}</span>
-            </span>
+          <div className="tower-row track-row" key={`${m.date}-${i}`}>
+            <span className="track-flag">{m.flag || m.category || '—'}</span>
+            <span className="track-msg">{m.message}</span>
             <span className="tower-gap">
               {dhakaTime(m.date, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
@@ -231,24 +228,25 @@ export function TrackStatus({ tick }) {
 }
 
 export function WeatherPage({ tick }) {
-  const { session, err: sErr } = useLatestSession(tick)
-  const [w, setW] = useState(null)
-  const [err, setErr] = useState(null)
+  const { data: session, error: sErr, stale: sStale, retry: sRetry } = useLatestSession(tick)
+  const {
+    data: w,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    session ? `weather:${session.session_key}` : 'weather:none',
+    async () => {
+      const rows = await openf1.weather(session.session_key)
+      return rows[rows.length - 1]
+    },
+    { deps: [session?.session_key], enabled: !!session, ttlMs: LIVE_TTL }
+  )
 
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    openf1
-      .weather(session.session_key)
-      .then((rows) => alive && setW(rows[rows.length - 1]))
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
-
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
+  const errAll = error || sErr
+  if (errAll && !session && !w) return <ErrorBox error={errAll} onRetry={retry || sRetry} />
   if (!session || !w) return <Loading text="Loading weather…" />
 
   return (
@@ -256,10 +254,11 @@ export function WeatherPage({ tick }) {
       <div className="page-head">
         <h1>Weather</h1>
         <p>
-          Latest reading — {session.session_name} · {session.circuit_short_name} ·{' '}
+          Latest reading — {sessionHead(session)} ·{' '}
           {dhakaTime(w.date, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Dhaka)
         </p>
       </div>
+      {(stale || sStale) && <StaleNote error={errAll} onRetry={retry} updatedAt={updatedAt} />}
       <div className="grid grid-3">
         <Stat label="Air temperature" value={`${w.air_temperature ?? '—'}°C`} />
         <Stat label="Track temperature" value={`${w.track_temperature ?? '—'}°C`} />

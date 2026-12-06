@@ -1,13 +1,17 @@
 // Data layer — OpenF1, Jolpica (Ergast) and Wikipedia, all public, no keys.
+// Every fetch goes through the cache layer (src/lib/cache.js): fresh cache
+// is served with no network, expired entries are served stale while a
+// background revalidation refreshes them, and failed calls retry twice
+// with exponential backoff before giving up.
+import { cachedFetchJSON } from './cache'
 
 const OPENF1 = 'https://api.openf1.org/v1'
 const JOLPICA = 'https://api.jolpi.ca/ergast/f1'
 const WIKI = 'https://en.wikipedia.org/w/api.php'
 
-export async function fetchJSON(url, { timeoutMs = 12000 } = {}) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
-  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`)
-  return r.json()
+export async function fetchJSON(url, { timeoutMs = 12000, force = false } = {}) {
+  const { value } = await cachedFetchJSON(url, { timeoutMs, force })
+  return value
 }
 
 // ---------- OpenF1 ----------
@@ -54,28 +58,32 @@ export const jolpica = {
     fetchJSON(`${JOLPICA}/${year}/last/results.json`).then((d) => d.MRData.RaceTable.Races[0] || null),
   roundResults: (year, round) =>
     fetchJSON(`${JOLPICA}/${year}/${round}/results.json`).then((d) => d.MRData.RaceTable.Races[0] || null),
-  circuits: () => fetchJSON(`${JOLPICA}/circuits.json`).then((d) => d.MRData.CircuitTable.Circuits),
+  // NOTE: there is deliberately no circuits() here. Jolpica's /circuits.json
+  // returns every circuit in F1 history, not a calendar — the venue list is
+  // built from the 2026 schedule + the 2027 calendar instead
+  // (buildCalendarCircuits in lib/data.js).
   circuitWinners: async (circuitId, seasons) => {
-    const out = []
-    for (const season of seasons) {
-      try {
-        const d = await fetchJSON(`${JOLPICA}/${season}/circuits/${circuitId}/results.json?limit=1`)
-        const race = d.MRData.RaceTable.Races[0]
-        if (race?.Results?.[0]) {
-          const w = race.Results[0]
-          out.push({
-            season,
-            raceName: race.raceName,
-            driver: `${w.Driver.givenName} ${w.Driver.familyName}`,
-            constructor: w.Constructor.name,
-            time: w.Time?.time || null
+    // One request per season, in parallel (the old sequential loop took
+    // 4x as long and left the winners section spinning for 10+ seconds).
+    const results = await Promise.all(
+      seasons.map((season) =>
+        fetchJSON(`${JOLPICA}/${season}/circuits/${circuitId}/results.json?limit=1`)
+          .then((d) => {
+            const race = d.MRData.RaceTable.Races[0]
+            if (!race?.Results?.[0]) return null
+            const w = race.Results[0]
+            return {
+              season,
+              raceName: race.raceName,
+              driver: `${w.Driver.givenName} ${w.Driver.familyName}`,
+              constructor: w.Constructor.name,
+              time: w.Time?.time || null
+            }
           })
-        }
-      } catch {
-        /* season may not have raced there — skip */
-      }
-    }
-    return out.sort((a, b) => b.season - a.season)
+          .catch(() => null) // season may not have raced there — skip
+      )
+    )
+    return results.filter(Boolean).sort((a, b) => b.season - a.season)
   }
 }
 
@@ -103,8 +111,10 @@ export async function getCircuitWiki(wikiTitle) {
   if (!page || page.missing) throw new Error(`Wikipedia page not found: ${wikiTitle}`)
   const wikitext = page.revisions?.[0]?.slots?.main?.['*'] || ''
   const facts = parseInfobox(wikitext)
-  const image = facts.image
-    ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(facts.image.replace(/^(File|Image):/i, '').trim())}?width=1200`
+  // The infobox image is the track-layout map. Prefer it; the API's page
+  // image is the fallback (it is usually the same map, sometimes a photo).
+  const image = cleanImageFilename(facts.image)
+    ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(cleanImageFilename(facts.image))}?width=1200`
     : page.original?.source || page.thumbnail?.source || null
   return {
     title: page.title,
@@ -114,9 +124,31 @@ export async function getCircuitWiki(wikiTitle) {
   }
 }
 
+// An infobox image value is a bare filename, but it can carry wiki markup:
+// "Bahrain International Circuit--Grand Prix Layout.svg{{!}}class=skin-invert"
+// or "[[File:Sepang.svg|class=skin-invert|250px]]". Reduce it to the plain
+// filename or return null. (The {{!}} case is what broke the Bahrain layout:
+// the raw value became "...Layout.svgclass=skin-invert", a file that does
+// not exist on Commons.)
+export function cleanImageFilename(raw) {
+  if (!raw) return null
+  let v = String(raw).trim()
+  v = v.replace(/\{\{!\}\}/g, '|')
+  const fileLink = v.match(/^\[\[(?:File|Image):([^|\]]+)/i)
+  if (fileLink) v = fileLink[1]
+  v = v.split('|')[0].trim()
+  v = v.replace(/^(File|Image):/i, '')
+  v = v.replace(/class=.*$/i, '').trim()
+  if (!/\.(svg|png|jpg|jpeg|gif|webp)$/i.test(v)) return null
+  return v || null
+}
+
 function cleanWikiValue(v) {
   return v
     .replace(/<!--[\s\S]*?-->/g, '')
+    // {{!}} is the wiki "pipe" magic word — treat it as a real pipe so
+    // "file.svg{{!}}class=skin-invert" splits cleanly at the pipe later.
+    .replace(/\{\{!\}\}/g, '|')
     .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '')
     .replace(/<ref[^/]*\/>/gi, '')
     .replace(/<br\s*\/?>/gi, ' ')
@@ -225,6 +257,7 @@ export const TEAM_COLOURS = {
   Mercedes: '#00F5D0',
   Ferrari: '#E8002D',
   'Red Bull': '#3671C6',
+  'Red Bull Racing': '#3671C6',
   McLaren: '#FF8000',
   'Aston Martin': '#229971',
   Alpine: '#0093CC',
@@ -250,6 +283,105 @@ export function fmtLap(sec) {
 export function fmtGap(sec) {
   if (sec == null || !isFinite(sec)) return ''
   return `+${sec.toFixed(3)}`
+}
+
+// ---------- race gaps ----------
+// Jolpica's Time.time is NOT a gap to the winner for every finisher: cars on
+// the lead lap carry their gap to the winner, but lapped cars carry their gap
+// to the car ahead (e.g. P9 +22.479 after P8 +59.323). Displaying those raw
+// values side by side makes the gaps fall instead of grow. Rebuild the true
+// gap to the winner cumulatively: a lapped car's gap = the car ahead's gap
+// to the winner + its own gap to that car. Returns driverId -> display text.
+function parseGapSeconds(s) {
+  if (!s) return null
+  const t = s.replace(/^\+/, '')
+  const parts = t.split(':')
+  let sec = 0
+  if (parts.length === 3) sec = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + parseFloat(parts[2])
+  else if (parts.length === 2) sec = Number(parts[0]) * 60 + parseFloat(parts[1])
+  else sec = parseFloat(parts[0])
+  return Number.isFinite(sec) ? sec : null
+}
+
+function fmtGapSeconds(sec) {
+  if (sec < 60) return `+${sec.toFixed(3)}`
+  const m = Math.floor(sec / 60)
+  const s = (sec - m * 60).toFixed(3).padStart(6, '0')
+  return `+${m}:${s}`
+}
+
+export function raceGaps(results) {
+  const out = new Map()
+  let prevCumulative = 0
+  ;(results || []).forEach((r, i) => {
+    const id = r.Driver.driverId
+    if (i === 0) {
+      out.set(id, r.Time?.time || r.status)
+      prevCumulative = 0
+      return
+    }
+    const raw = r.Time?.time
+    if (!raw) {
+      out.set(id, r.status)
+      return
+    }
+    if (/lap/i.test(raw)) {
+      // "+1 Lap" style values cannot be added to a seconds gap — show as-is.
+      out.set(id, raw)
+      return
+    }
+    const sec = parseGapSeconds(raw)
+    if (sec == null) {
+      out.set(id, raw)
+      return
+    }
+    if (r.status === 'Lapped') {
+      const cum = prevCumulative + sec
+      out.set(id, fmtGapSeconds(cum))
+      prevCumulative = cum
+    } else {
+      out.set(id, raw.startsWith('+') ? raw : `+${raw}`)
+      prevCumulative = sec
+    }
+  })
+  return out
+}
+
+// ---------- team names ----------
+// A driver who changed teams mid-season has several Constructors in the
+// Ergast standings; the first is the current team. Never join them with
+// commas ("RB F1 Team, Red Bull" is not a team).
+export function currentTeam(driverStanding) {
+  return driverStanding?.Constructors?.[0]?.name || '—'
+}
+
+// Short, untruncated team labels for the timing tower and tables. OpenF1 and
+// Jolpica spell some teams differently ("Red Bull Racing" vs "Red Bull").
+const TEAM_SHORT = {
+  'Red Bull Racing': 'Red Bull',
+  'Red Bull': 'Red Bull',
+  'Racing Bulls': 'Racing Bulls',
+  'RB F1 Team': 'RB',
+  RB: 'RB',
+  'Alpine F1 Team': 'Alpine',
+  Alpine: 'Alpine',
+  'Haas F1 Team': 'Haas',
+  Haas: 'Haas',
+  'Aston Martin': 'Aston Martin',
+  'Kick Sauber': 'Sauber',
+  Sauber: 'Sauber',
+  'Cadillac F1 Team': 'Cadillac',
+  Cadillac: 'Cadillac',
+  Mercedes: 'Mercedes',
+  Ferrari: 'Ferrari',
+  McLaren: 'McLaren',
+  Williams: 'Williams',
+  Audi: 'Audi'
+}
+
+export function shortTeam(name) {
+  if (!name) return '—'
+  return TEAM_SHORT[name] || name
 }
 
 export function relTime(iso) {

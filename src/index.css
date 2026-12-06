@@ -59,12 +59,16 @@ button { font-family: inherit; cursor: pointer; }
 }
 .brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   text-decoration: none;
   color: #fff;
   flex: none;
+  min-width: 0;
 }
+/* Waving chequered flag on a red pole, beside the wordmark. */
+.brand-flag { width: 44px; height: 34px; flex: none; }
+.brand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .brand-name {
   font-family: 'Oswald', sans-serif;
   font-weight: 700;
@@ -73,13 +77,27 @@ button { font-family: inherit; cursor: pointer; }
   letter-spacing: 0.04em;
   text-transform: uppercase;
   line-height: 1;
+  white-space: nowrap;
 }
 .brand-name em { color: var(--red); font-style: italic; }
+/* Speed lines + broadcast-bug tagline under the wordmark. */
+.brand-tagline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand-speed { display: flex; flex-direction: column; gap: 2px; flex: none; }
+.brand-speed i { display: block; height: 2px; background: linear-gradient(90deg, var(--red), #fff); }
+.brand-speed i:nth-child(1) { width: 34px; }
+.brand-speed i:nth-child(2) { width: 24px; }
+.brand-speed i:nth-child(3) { width: 14px; }
 .brand-sub {
+  background: var(--red);
+  color: #fff;
+  font-family: 'Oswald', sans-serif;
+  font-weight: 700;
   font-size: 11px;
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: var(--muted);
+  padding: 2px 8px;
+  transform: skewX(-14deg);
+  white-space: nowrap;
 }
 .header-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 
@@ -92,6 +110,9 @@ button { font-family: inherit; cursor: pointer; }
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
+  scroll-padding: 0 16px;
+  /* Soft edge fade so a pill cut off by the screen edge reads as "more here". */
+  mask-image: linear-gradient(90deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
 }
 .nav::-webkit-scrollbar { display: none; }
 .nav-pill {
@@ -213,7 +234,7 @@ button { font-family: inherit; cursor: pointer; }
   margin: 0;
 }
 .section-title .red-slash { color: var(--red); }
-.section-title-right { color: var(--muted); font-size: 13px; }
+.section-title-right { color: var(--muted); font-size: 13px; white-space: nowrap; }
 
 .grid { display: grid; gap: 12px; }
 .grid-2 { grid-template-columns: repeat(2, 1fr); }
@@ -426,7 +447,7 @@ table.data tr:hover td { background: var(--panel2); }
 .fact-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .fact { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; }
 .fact .k { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
-.fact .v { font-family: 'Oswald', sans-serif; font-weight: 600; font-size: 17px; margin-top: 2px; }
+.fact .v { font-family: 'Oswald', sans-serif; font-weight: 600; font-size: 17px; margin-top: 2px; overflow-wrap: anywhere; word-break: break-word; }
 .map-link { display: inline-block; margin-top: 10px; }
 
 /* ---------- misc ---------- */
@@ -475,3 +496,61 @@ table.data tr:hover td { background: var(--panel2); }
 canvas.chart { width: 100%; height: auto; display: block; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
 .legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+
+/* ---------- stale-data note ---------- */
+.stale-note {
+  background: #2a2210;
+  border: 1px solid #8a6d1a;
+  border-left: 4px solid #ffd12e;
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: #f0e6c8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stale-note .btn { padding: 4px 10px; font-size: 12px; }
+
+/* ---------- compact tables (phone-safe) ---------- */
+table.data.compact td { white-space: normal; }
+table.data.compact td.num, table.data.compact th.num { white-space: nowrap; }
+table.data.compact th, table.data.compact td { padding: 8px 8px; }
+
+/* ---------- track status rows ---------- */
+.track-row { align-items: flex-start; }
+.track-flag {
+  flex: none;
+  font-family: 'Oswald', sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--red);
+  border: 1px solid var(--red);
+  border-radius: 3px;
+  padding: 2px 6px;
+  margin-top: 2px;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+}
+.track-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+
+/* ---------- phone width ---------- */
+@media (max-width: 560px) {
+  .brand-flag { width: 34px; height: 26px; }
+  .brand-name { font-size: 24px; }
+  .brand-speed i:nth-child(1) { width: 26px; }
+  .brand-speed i:nth-child(2) { width: 18px; }
+  .brand-speed i:nth-child(3) { width: 10px; }
+  .brand-sub { font-size: 10px; padding: 2px 6px; }
+  .header-inner { gap: 10px; }
+  table.data { font-size: 13px; }
+  table.data.compact th, table.data.compact td { padding: 7px 6px; }
+  table.data.compact { font-size: 12.5px; }
+  .hide-phone { display: none !important; }
+  .fact .v { font-size: 15px; }
+  .page { padding: 14px 12px 32px; }
+}

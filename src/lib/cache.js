@@ -1,0 +1,186 @@
+// Cache + retry layer for every live API call in SlipStream.
+//
+// - In-memory cache (fast, per session) + localStorage (survives reloads,
+//   so a revisit is instant even on a slow connection).
+// - TTLs per source: live OpenF1 telemetry ~5 min, standings/results ~1 h,
+//   circuit facts/history/layout ~7 days, news ~10 min.
+// - Stale entries are served while a background revalidation refreshes them,
+//   so a slow or flaky API never leaves a page empty.
+// - Failed calls are retried twice with exponential backoff (600ms, ~1.5s).
+
+const MIN = 60 * 1000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+
+const LS_KEY = 'slipstream-cache-v1'
+const LS_MAX_ENTRIES = 60
+const LS_MAX_ENTRY_BYTES = 400 * 1024 // skip localStorage for huge payloads
+
+export function ttlForKey(key) {
+  if (/api\.openf1\.org/.test(key)) return 5 * MIN
+  if (/\/api\/news/.test(key)) return 10 * MIN
+  if (/api\.jolpi\.ca/.test(key)) return HOUR
+  if (/en\.wikipedia\.org/.test(key)) return 7 * DAY
+  return 5 * MIN
+}
+
+const mem = new Map()
+let lsCache = null
+let lsLoaded = false
+
+function loadLS() {
+  if (lsLoaded) return
+  lsLoaded = true
+  try {
+    lsCache = JSON.parse(localStorage.getItem(LS_KEY)) || {}
+  } catch {
+    lsCache = {}
+  }
+}
+
+function saveLS() {
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(lsCache))
+  } catch {
+    // Quota or private mode — in-memory cache still works.
+    try {
+      // Evict half the oldest entries and try once more.
+      const keys = Object.keys(lsCache).sort((a, b) => (lsCache[a]?.t || 0) - (lsCache[b]?.t || 0))
+      for (const k of keys.slice(0, Math.ceil(keys.length / 2))) delete lsCache[k]
+      localStorage.setItem(LS_KEY, JSON.stringify(lsCache))
+    } catch {
+      /* give up on persistence; memory cache remains */
+    }
+  }
+}
+
+function readEntry(key) {
+  return mem.get(key) || (loadLS(), lsCache[key]) || null
+}
+
+export function readCacheEntry(key) {
+  const e = readEntry(key)
+  return e ? { t: e.t, v: e.v } : null
+}
+
+export function writeCacheEntry(key, value) {
+  const entry = { t: Date.now(), v: value }
+  mem.set(key, entry)
+  try {
+    if (JSON.stringify(value).length <= LS_MAX_ENTRY_BYTES) {
+      loadLS()
+      lsCache[key] = entry
+      const keys = Object.keys(lsCache)
+      if (keys.length > LS_MAX_ENTRIES) {
+        keys
+          .sort((a, b) => (lsCache[a]?.t || 0) - (lsCache[b]?.t || 0))
+          .slice(0, keys.length - LS_MAX_ENTRIES)
+          .forEach((k) => delete lsCache[k])
+      }
+      saveLS()
+    }
+  } catch {
+    /* persistence is best-effort */
+  }
+}
+
+export function invalidateCache(key) {
+  mem.delete(key)
+  loadLS()
+  delete lsCache[key]
+  saveLS()
+}
+
+export function clearAllCache() {
+  mem.clear()
+  lsCache = {}
+  saveLS()
+}
+
+// URLs that were served from an expired cache entry during the most recent
+// fetch round. useData consumes this right after its fetcher resolves so a
+// page can show a "data may be stale" note even when the fetch succeeded
+// on stale sub-data.
+const staleServed = new Set()
+export function consumeStaleServed() {
+  const out = [...staleServed]
+  staleServed.clear()
+  return out
+}
+
+const inflight = new Map()
+
+async function fetchWithRetry(url, timeoutMs, retries = 2) {
+  let delay = 600
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+      if (!r.ok) {
+        // Rate-limited: honour Retry-After when the server sends one, and
+        // back off much longer than for ordinary failures — hammering a
+        // 429 only extends the ban.
+        if (r.status === 429 && attempt < retries) {
+          const retryAfter = Number(r.headers.get('Retry-After'))
+          const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60000) : 4000 * (attempt + 1)
+          await new Promise((res) => setTimeout(res, wait + Math.random() * 500))
+          continue
+        }
+        throw new Error(`HTTP ${r.status} for ${url}`)
+      }
+      return r
+    } catch (err) {
+      if (attempt >= retries) throw err
+      // A 429 thrown above already waited; a network/timeout failure waits
+      // the normal backoff. (The 429 path never reaches this catch.)
+      await new Promise((res) => setTimeout(res, delay))
+      delay = Math.round(delay * 2.5)
+    }
+  }
+}
+
+function revalidateInBackground(url, timeoutMs) {
+  if (inflight.has(url)) return
+  const p = (async () => {
+    try {
+      const r = await fetchWithRetry(url, timeoutMs)
+      writeCacheEntry(url, await r.json())
+    } catch {
+      // Keep the stale entry; the next navigation or tick retries.
+    } finally {
+      inflight.delete(url)
+    }
+  })()
+  inflight.set(url, p)
+}
+
+// The workhorse: returns { value, stale, updatedAt }.
+// - Fresh cache hit: no network at all.
+// - Expired entry: served immediately, refreshed in the background.
+// - No entry: fetched with retries; on failure with an expired entry still
+//   present, that entry is served instead of throwing.
+export async function cachedFetchJSON(url, { timeoutMs = 12000, force = false } = {}) {
+  const ttl = ttlForKey(url)
+  const now = Date.now()
+  if (!force) {
+    const hit = readEntry(url)
+    if (hit) {
+      if (now - hit.t < ttl) return { value: hit.v, stale: false, updatedAt: hit.t }
+      staleServed.add(url)
+      revalidateInBackground(url, timeoutMs)
+      return { value: hit.v, stale: true, updatedAt: hit.t }
+    }
+  }
+  try {
+    const r = await fetchWithRetry(url, timeoutMs)
+    const v = await r.json()
+    writeCacheEntry(url, v)
+    return { value: v, stale: false, updatedAt: Date.now() }
+  } catch (e) {
+    const hit = readEntry(url)
+    if (hit) {
+      staleServed.add(url)
+      return { value: hit.v, stale: true, updatedAt: hit.t, error: e }
+    }
+    throw e
+  }
+}

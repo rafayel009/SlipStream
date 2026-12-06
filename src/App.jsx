@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChequeredStrip } from './components/ui'
 import Race from './pages/Race'
 import Qualifying from './pages/Qualifying'
@@ -35,11 +35,23 @@ function parseHash() {
   return { page: page || 'race', params: rest }
 }
 
+function relAgo(d, nowMs) {
+  const s = Math.max(0, Math.floor((nowMs - d.getTime()) / 1000))
+  if (s < 5) return 'just now'
+  if (s < 60) return `${s}s ago`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${s % 60}s ago`
+  return `${Math.floor(m / 60)}h ${m % 60}m ago`
+}
+
 export default function App() {
   const [route, setRoute] = useState(parseHash)
   // Global live-data refresh tick — bumps every 5 minutes, and on manual refresh.
   const [tick, setTick] = useState(0)
   const [lastRefresh, setLastRefresh] = useState(new Date())
+  // Re-render once a second so the "updated Xs ago" label stays live.
+  const [now, setNow] = useState(Date.now())
+  const navRef = useRef(null)
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash())
@@ -47,13 +59,38 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  // 5-minute auto-refresh, visibility-aware: it only fires while the tab is
+  // visible, and revalidates once when the tab becomes visible again. The
+  // tick bump itself is cheap — each page only refetches when its cache is
+  // stale, so a refresh cycle that finds fresh cache costs no network.
   useEffect(() => {
-    const t = setInterval(() => {
+    const bump = () => {
       setTick((x) => x + 1)
       setLastRefresh(new Date())
+    }
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') bump()
     }, 5 * 60 * 1000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
+
+  // Keep the active nav pill visible: scroll it into the centre of the
+  // horizontal nav on every route change, so no tab is cut off at an edge.
+  useEffect(() => {
+    navRef.current?.querySelector('.nav-pill.active')?.scrollIntoView({ inline: 'center', block: 'nearest' })
+  }, [route])
 
   const go = (id) => {
     window.location.hash = `#/${id}`
@@ -111,19 +148,42 @@ export default function App() {
       <header className="app-header">
         <div className="header-inner">
           <a className="brand" href="#/race" onClick={(e) => { e.preventDefault(); go('race') }}>
-            <span className="brand-name">
-              Slip<em>Stream</em>
+            <svg className="brand-flag" viewBox="0 0 44 34" aria-hidden="true">
+              <defs>
+                <pattern id="brand-cq" width="8" height="8" patternUnits="userSpaceOnUse">
+                  <rect width="8" height="8" fill="#f5f5f5" />
+                  <rect width="4" height="4" fill="#0b0b0e" />
+                  <rect x="4" y="4" width="4" height="4" fill="#0b0b0e" />
+                </pattern>
+              </defs>
+              <path d="M8 2 H40 Q44 9 40 17 Q44 25 40 32 H8 Z" fill="url(#brand-cq)" />
+              <path d="M8 2 H40 Q44 9 40 17 Q44 25 40 32 H8 Z" fill="none" stroke="#e10600" strokeWidth="1.5" />
+              <rect x="3" y="1" width="3.5" height="32" rx="1.5" fill="#e10600" />
+            </svg>
+            <span className="brand-text">
+              <span className="brand-name">
+                Slip<em>Stream</em>
+              </span>
+              <span className="brand-tagline">
+                <span className="brand-speed" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span className="brand-sub">F1 Telemetry</span>
+              </span>
             </span>
-            <span className="brand-sub">F1 Telemetry</span>
           </a>
           <div className="header-actions">
-            <span className="muted small">Auto-refresh 5 min · last {lastRefresh.toLocaleTimeString('en-GB')}</span>
+            <span className="muted small">
+              Auto-refresh 5 min · last {lastRefresh.toLocaleTimeString('en-GB')} ({relAgo(lastRefresh, now)})
+            </span>
             <button className="btn btn-red" onClick={refresh}>
               <span>↻ Refresh</span>
             </button>
           </div>
         </div>
-        <nav className="nav" aria-label="Sections">
+        <nav className="nav" aria-label="Sections" ref={navRef}>
           {NAV.map((n) => (
             <a
               key={n.id}

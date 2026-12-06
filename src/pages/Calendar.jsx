@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
-import { jolpica, fetchJSON, dhakaTime } from '../lib/api'
-import { SectionTitle, Chip, Loading, ErrorBox } from '../components/ui'
+import { useState } from 'react'
+import { jolpica, fetchJSON, dhakaTime, raceGaps, shortTeam } from '../lib/api'
+import { useData } from '../lib/useData'
+import { SectionTitle, Chip, Loading, ErrorBox, StaleNote } from '../components/ui'
 import { CALENDAR_2027, TESTING_2027, F1_2027_SCHEDULE_URL } from '../lib/data'
+
+const HOUR = 60 * 60 * 1000
 
 function raceDateTime(r) {
   return new Date(`${r.date}T${r.time || '00:00:00Z'}`).getTime()
@@ -24,29 +27,23 @@ function statusChip(r) {
 
 export function Calendar({ tick }) {
   const [season, setSeason] = useState('2026')
-  const [races, setRaces] = useState(null)
-  const [winners, setWinners] = useState({})
-  const [err, setErr] = useState(null)
-
-  useEffect(() => {
-    if (season !== '2026') return
-    let alive = true
-    Promise.all([
-      jolpica.schedule(2026),
-      fetchJSON('https://api.jolpi.ca/ergast/f1/2026/results/1.json?limit=30').then(
-        (d) => d.MRData.RaceTable.Races
-      )
-    ])
-      .then(([r, w]) => {
-        if (!alive) return
-        setRaces(r)
-        setWinners(Object.fromEntries(w.map((x) => [x.round, x.Results[0]])))
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [season, tick])
+  // The 2026 calendar comes from Jolpica exactly as published, including
+  // the Round 16 Bahrain Grand Prix at Sepang. It is not re-derived here.
+  const { data, loading, error, stale, updatedAt, retry } = useData(
+    'calendar-2026',
+    async () => {
+      const [races, winners] = await Promise.all([
+        jolpica.schedule(2026),
+        fetchJSON('https://api.jolpi.ca/ergast/f1/2026/results/1.json?limit=30').then(
+          (d) => d.MRData.RaceTable.Races
+        )
+      ])
+      return { races, winners: Object.fromEntries(winners.map((x) => [x.round, x.Results[0]])) }
+    },
+    { deps: [tick], ttlMs: HOUR, enabled: season === '2026' }
+  )
+  const races = data?.races || null
+  const winners = data?.winners || {}
 
   return (
     <div>
@@ -98,8 +95,9 @@ export function Calendar({ tick }) {
 
       {season === '2026' && (
         <>
-          {err && <ErrorBox error={err} />}
-          {!races && !err && <Loading text="Loading 2026 calendar…" />}
+          {error && !races && <ErrorBox error={error} onRetry={retry} />}
+          {stale && races && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
+          {!races && !error && <Loading text="Loading 2026 calendar…" />}
           {races && (
             <div className="grid grid-2">
               {races.map((r) => {
@@ -151,27 +149,23 @@ const SESSION_LABELS = [
 ]
 
 export function RaceDetail({ season, round }) {
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
   const roundNum = Number(round)
+  const { data, loading, error, stale, updatedAt, retry } = useData(
+    `race-detail:${season}:${roundNum}`,
+    async () => {
+      if (season === '2027') {
+        return { y27: CALENDAR_2027.find((r) => r.round === roundNum) || null }
+      }
+      const [races, results] = await Promise.all([
+        jolpica.schedule(2026),
+        jolpica.roundResults(2026, roundNum)
+      ])
+      return { race: races.find((r) => Number(r.round) === roundNum), results }
+    },
+    { deps: [season, roundNum], ttlMs: HOUR }
+  )
 
-  useEffect(() => {
-    let alive = true
-    if (season === '2027') {
-      setData({ y27: CALENDAR_2027.find((r) => r.round === roundNum) || null })
-      return
-    }
-    Promise.all([jolpica.schedule(2026), jolpica.roundResults(2026, roundNum)])
-      .then(([races, race]) => {
-        if (alive) setData({ race: races.find((r) => Number(r.round) === roundNum), results: race })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [season, roundNum])
-
-  if (err) return <ErrorBox error={err} />
+  if (error && !data) return <ErrorBox error={error} onRetry={retry} />
   if (!data) return <Loading text="Loading race detail…" />
 
   if (season === '2027') {
@@ -196,7 +190,7 @@ export function RaceDetail({ season, round }) {
         {r.note && <div className="note">{r.note}</div>}
         <SectionTitle>Weekend session plan</SectionTitle>
         <div className="table-wrap">
-          <table className="data">
+          <table className="data compact">
             <tbody>
               {['Practice 1', 'Practice 2', 'Practice 3', 'Qualifying', 'Race'].map((s) => (
                 <tr key={s}>
@@ -226,6 +220,7 @@ export function RaceDetail({ season, round }) {
   if (!race) return <ErrorBox error={new Error('Race not found')} />
   const done = raceDateTime(race) < Date.now()
   const fastest = results?.Results?.find((r) => r.FastestLap)
+  const gaps = results?.Results ? raceGaps(results.Results) : new Map()
 
   return (
     <div>
@@ -236,10 +231,11 @@ export function RaceDetail({ season, round }) {
           {race.round} · {done ? 'Completed' : 'Upcoming'}
         </p>
       </div>
+      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
       <SectionTitle>Weekend session plan</SectionTitle>
       <div className="table-wrap">
-        <table className="data">
+        <table className="data compact">
           <tbody>
             {SESSION_LABELS.map(([key, label]) => {
               const s = race[key]
@@ -268,14 +264,14 @@ export function RaceDetail({ season, round }) {
         <>
           <SectionTitle>Top 10 result</SectionTitle>
           <div className="table-wrap">
-            <table className="data">
+            <table className="data compact">
               <thead>
                 <tr>
                   <th>Pos</th>
                   <th>Driver</th>
                   <th>Team</th>
-                  <th>Time / Status</th>
-                  <th>Pts</th>
+                  <th>Time / Gap</th>
+                  <th className="hide-phone">Pts</th>
                 </tr>
               </thead>
               <tbody>
@@ -285,9 +281,9 @@ export function RaceDetail({ season, round }) {
                     <td>
                       {r.Driver.givenName} {r.Driver.familyName}
                     </td>
-                    <td>{r.Constructor.name}</td>
-                    <td className="num">{r.Time?.time || r.status}</td>
-                    <td className="num">{r.points}</td>
+                    <td>{shortTeam(r.Constructor.name)}</td>
+                    <td className="num">{gaps.get(r.Driver.driverId)}</td>
+                    <td className="num hide-phone">{r.points}</td>
                   </tr>
                 ))}
               </tbody>
@@ -296,7 +292,11 @@ export function RaceDetail({ season, round }) {
           {fastest && (
             <div className="note">
               Fastest lap: <b>{fastest.Driver.givenName} {fastest.Driver.familyName}</b> —{' '}
-              {fastest.FastestLap.Time.time} on lap {fastest.FastestLap.lap}.
+              {fastest.FastestLap.Time.time} on lap {fastest.FastestLap.lap}
+              {fastest.FastestLap.AverageSpeed?.speed
+                ? ` (average speed ${fastest.FastestLap.AverageSpeed.speed} ${fastest.FastestLap.AverageSpeed.units || 'kph'})`
+                : ''}
+              .
             </div>
           )}
         </>

@@ -1,39 +1,35 @@
 import { useEffect, useMemo, useState } from 'react'
 import { jolpica, getCircuitWiki } from '../lib/api'
-import { SectionTitle, Loading, ErrorBox } from '../components/ui'
-import { CIRCUIT_WIKI, EXTRA_CIRCUITS_2027 } from '../lib/data'
-
-function mergeCircuits(list2026) {
-  const map = new Map()
-  for (const c of list2026 || []) map.set(c.circuitId, c)
-  for (const c of EXTRA_CIRCUITS_2027) if (!map.has(c.circuitId)) map.set(c.circuitId, c)
-  return [...map.values()].sort((a, b) => a.circuitName.localeCompare(b.circuitName))
-}
+import { buildCalendarCircuits, wikiTitleFor, canonicalCircuitId } from '../lib/data'
+import { useData } from '../lib/useData'
+import { SectionTitle, Loading, ErrorBox, StaleNote } from '../components/ui'
 
 export function Circuit({ tick }) {
-  const [circuits, setCircuits] = useState(null)
-  const [err, setErr] = useState(null)
+  const {
+    data: circuits,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    'circuits',
+    async () => buildCalendarCircuits(await jolpica.schedule(2026)),
+    { deps: [tick], ttlMs: 60 * 60 * 1000 }
+  )
 
-  useEffect(() => {
-    let alive = true
-    jolpica
-      .circuits()
-      .then((c) => alive && setCircuits(mergeCircuits(c)))
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [tick])
-
-  if (err) return <ErrorBox error={err} />
+  if (error && !circuits) return <ErrorBox error={error} onRetry={retry} />
   if (!circuits) return <Loading text="Loading circuits…" />
 
   return (
     <div>
       <div className="page-head">
         <h1>Circuit</h1>
-        <p>All 27 venues on the 2026 and 2027 calendars — layout, facts and history.</p>
+        <p>
+          All {circuits.length} venues on the 2026 and 2027 calendars — layout, facts and history.
+        </p>
       </div>
+      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
       <div className="grid grid-2">
         {circuits.map((c) => (
           <a className="cal-card" key={c.circuitId} href={`#/circuit-detail/${c.circuitId}`}>
@@ -49,55 +45,57 @@ export function Circuit({ tick }) {
 }
 
 export function CircuitDetail({ circuitId }) {
-  const [meta, setMeta] = useState(null)
-  const [wiki, setWiki] = useState(null)
-  const [winners, setWinners] = useState(null)
-  const [err, setErr] = useState(null)
+  const id = canonicalCircuitId(circuitId)
+  const [imgBroken, setImgBroken] = useState(false)
 
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    `circuit:${id}`,
+    async () => {
+      const circuits = buildCalendarCircuits(await jolpica.schedule(2026))
+      const meta = circuits.find((c) => c.circuitId === id)
+      if (!meta) throw new Error(`Circuit not found: ${circuitId}`)
+      const title = wikiTitleFor(id)
+      // Wikipedia facts and recent winners are independent — fetch both at
+      // once, and tolerate either failing so the page still shows the rest.
+      const [wiki, winners] = await Promise.all([
+        title ? getCircuitWiki(title).catch(() => null) : Promise.resolve(null),
+        jolpica.circuitWinners(id, [2026, 2025, 2024, 2023]).catch(() => [])
+      ])
+      return { meta, wiki, winners }
+    },
+    { deps: [id], ttlMs: 60 * 60 * 1000 }
+  )
+
+  // A new circuit gets a fresh image state (a broken image on the previous
+  // circuit must not hide the next circuit's layout).
   useEffect(() => {
-    let alive = true
-    setErr(null)
-    setWiki(null)
-    setWinners(null)
-    ;(async () => {
-      try {
-        const list = await jolpica.circuits()
-        const all = mergeCircuits(list)
-        const m = all.find((c) => c.circuitId === circuitId)
-        if (!m) throw new Error(`Circuit not found: ${circuitId}`)
-        if (alive) setMeta(m)
-        const title = CIRCUIT_WIKI[circuitId]
-        if (title) {
-          const w = await getCircuitWiki(title)
-          if (alive) setWiki(w)
-        }
-        const wins = await jolpica.circuitWinners(circuitId, [2026, 2025, 2024, 2023])
-        if (alive) setWinners(wins)
-      } catch (e) {
-        if (alive) setErr(e)
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [circuitId])
+    setImgBroken(false)
+  }, [id])
 
   const facts = useMemo(() => {
-    if (!wiki) return []
-    const f = wiki.facts || {}
+    if (!data?.wiki) return []
+    const f = data.wiki.facts || {}
     const rows = []
-    if (f.length) rows.push(['Lap length', f.length])
+    if (f.length) rows.push(['Lap length', `${f.length} km`])
     if (f.turns) rows.push(['Corners', f.turns])
     if (f.lapRecord) rows.push(['Lap record', f.lapRecord])
     if (f.opened) rows.push(['Opened', f.opened])
     if (f.capacity) rows.push(['Capacity', f.capacity])
     if (f.designer) rows.push(['Designer', f.designer])
     return rows
-  }, [wiki])
+  }, [data])
 
-  if (err && !meta) return <ErrorBox error={err} />
-  if (!meta) return <Loading text="Loading circuit…" />
+  if (error && !data) return <ErrorBox error={error} onRetry={retry} />
+  if (!data) return <Loading text="Loading circuit…" />
 
+  const { meta, wiki, winners } = data
   const lat = meta.Location?.lat
   const lng = meta.Location?.long
   const extractParas = (wiki?.extract || '').split('\n').filter(Boolean).slice(0, 2)
@@ -110,12 +108,23 @@ export function CircuitDetail({ circuitId }) {
           {meta.Location.locality}, {meta.Location.country}
         </p>
       </div>
+      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
-      {wiki?.image && (
+      {wiki?.image && !imgBroken ? (
         <div className="panel">
-          <img className="circuit-img" src={wiki.image} alt={`Layout of ${meta.circuitName}`} loading="lazy" />
+          <img
+            className="circuit-img"
+            src={wiki.image}
+            alt={`Layout of ${meta.circuitName}`}
+            loading="lazy"
+            onError={() => setImgBroken(true)}
+          />
           <p className="muted small">Track layout — Wikimedia Commons.</p>
         </div>
+      ) : wiki ? (
+        <div className="note">Layout image unavailable for this circuit.</div>
+      ) : (
+        <p className="muted small">Circuit facts and layout could not be loaded from Wikipedia.</p>
       )}
 
       {facts.length > 0 && (
@@ -154,18 +163,17 @@ export function CircuitDetail({ circuitId }) {
       )}
 
       <SectionTitle>Recent Grand Prix winners</SectionTitle>
-      {!winners && <Loading text="Loading winners…" />}
-      {winners && winners.length === 0 && <p className="muted">No recent winners found for this circuit.</p>}
-      {winners && winners.length > 0 && (
+      {winners.length === 0 && <p className="muted">No recent winners found for this circuit.</p>}
+      {winners.length > 0 && (
         <div className="table-wrap">
-          <table className="data">
+          <table className="data compact">
             <thead>
               <tr>
                 <th>Season</th>
                 <th>Race</th>
                 <th>Winner</th>
                 <th>Team</th>
-                <th>Winning time</th>
+                <th className="hide-phone">Winning time</th>
               </tr>
             </thead>
             <tbody>
@@ -175,14 +183,13 @@ export function CircuitDetail({ circuitId }) {
                   <td>{w.raceName}</td>
                   <td>{w.driver}</td>
                   <td>{w.constructor}</td>
-                  <td className="num">{w.time || '—'}</td>
+                  <td className="num hide-phone">{w.time || '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {err && <ErrorBox error={err} />}
     </div>
   )
 }

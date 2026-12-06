@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TEAM_COLOURS, TYRE_COLOURS, fmtLap } from '../lib/api'
+import { TEAM_COLOURS, TYRE_COLOURS, fmtLap, shortTeam } from '../lib/api'
 
 export function ChequeredStrip({ height = 10 }) {
   return (
@@ -86,6 +86,25 @@ export function ErrorBox({ error, onRetry }) {
   )
 }
 
+// Shown above cached data when the live update failed or the data is older
+// than its refresh window — the page still works, the numbers may be old.
+export function StaleNote({ error, onRetry, updatedAt }) {
+  return (
+    <div className="stale-note" role="status">
+      <span>
+        Showing cached data
+        {updatedAt ? ` from ${new Date(updatedAt).toLocaleTimeString('en-GB')}` : ''} — it may be out of
+        date{error ? ' (the live update failed)' : ''}.
+      </span>
+      {onRetry && (
+        <button className="btn btn-red" onClick={onRetry}>
+          <span>Retry</span>
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function useCountdown(targetIso) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -136,12 +155,13 @@ export function Countdown({ targetIso, label = 'Lights out in' }) {
 
 export function DriverTag({ driver }) {
   // driver: { full_name, name_acronym, team_name, driver_number }
+  // Short team name so the label never truncates mid-word on phone widths.
   const colour = TEAM_COLOURS[driver.team_name] || '#888'
   return (
     <span className="driver-tag">
       <span className="driver-bar" style={{ background: colour }} />
       <b>{driver.name_acronym || driver.full_name}</b>
-      <span className="driver-team">{driver.team_name}</span>
+      <span className="driver-team">{shortTeam(driver.team_name)}</span>
     </span>
   )
 }

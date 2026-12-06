@@ -1,69 +1,60 @@
-import { useEffect, useMemo, useState } from 'react'
-import { openf1, fmtLap, dhakaTime, TEAM_COLOURS } from '../lib/api'
-import { SectionTitle, Loading, ErrorBox, DriverTag } from '../components/ui'
+import { getFinaleSessions, pickSession, openf1, fmtLap, dhakaTime } from '../lib/api'
+import { useData } from '../lib/useData'
+import { Loading, ErrorBox, StaleNote, DriverTag } from '../components/ui'
 
+const LIVE_TTL = 5 * 60 * 1000
+
+// One shared session fetch: every live page reads the same 'latest-session'
+// cache entry, so switching pages costs no extra OpenF1 calls while fresh.
 function useSessionData(tick) {
-  const [session, setSession] = useState(null)
-  const [err, setErr] = useState(null)
-  useEffect(() => {
-    let alive = true
-    openf1
-      .latestSession()
-      .then((s) => alive && setSession(s))
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [tick])
-  return { session, err }
+  return useData('latest-session', () => openf1.latestSession(), { deps: [tick], ttlMs: LIVE_TTL })
 }
 
 const LINE_COLOURS = ['#E10600', '#3671C6', '#FF8000', '#00F5D0', '#FFD12E', '#229971', '#64C4FF', '#B6BABD']
 
 export function LapChart({ tick }) {
-  const { session, err: sErr } = useSessionData(tick)
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
-
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    Promise.all([
-      openf1.drivers(session.session_key),
-      openf1.position(session.session_key),
-      openf1.laps(session.session_key)
-    ])
-      .then(([drivers, pos, laps]) => {
-        if (!alive) return
-        const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
-        const latestPos = {}
-        for (const p of pos) {
-          if (!latestPos[p.driver_number] || new Date(p.date) > new Date(latestPos[p.driver_number].date)) {
-            latestPos[p.driver_number] = p
-          }
+  const { data: session, error: sErr, stale: sStale, retry: sRetry } = useSessionData(tick)
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    session ? `laps:${session.session_key}` : 'laps:none',
+    async () => {
+      const [drivers, pos, laps] = await Promise.all([
+        openf1.drivers(session.session_key),
+        openf1.position(session.session_key),
+        openf1.laps(session.session_key)
+      ])
+      const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
+      const latestPos = {}
+      for (const p of pos) {
+        if (!latestPos[p.driver_number] || new Date(p.date) > new Date(latestPos[p.driver_number].date)) {
+          latestPos[p.driver_number] = p
         }
-        const top = Object.values(latestPos)
-          .sort((a, b) => a.position - b.position)
-          .slice(0, 8)
-          .map((p) => p.driver_number)
-        const series = top.map((num) => ({
-          num,
-          driver: byNum[num],
-          points: laps
-            .filter((l) => l.driver_number === num && l.lap_duration != null)
-            .sort((a, b) => a.lap_number - b.lap_number)
-            .map((l) => ({ x: l.lap_number, y: l.lap_duration }))
-        }))
-        setData({ byNum, series })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
+      }
+      const top = Object.values(latestPos)
+        .sort((a, b) => a.position - b.position)
+        .slice(0, 8)
+        .map((p) => p.driver_number)
+      const series = top.map((num) => ({
+        num,
+        driver: byNum[num],
+        points: laps
+          .filter((l) => l.driver_number === num && l.lap_duration != null)
+          .sort((a, b) => a.lap_number - b.lap_number)
+          .map((l) => ({ x: l.lap_number, y: l.lap_duration }))
+      }))
+      return { byNum, series }
+    },
+    { deps: [session?.session_key], enabled: !!session, ttlMs: LIVE_TTL }
+  )
 
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
+  const errAll = error || sErr
+  if (errAll && !session && !data) return <ErrorBox error={errAll} onRetry={retry || sRetry} />
   if (!session || !data) return <Loading text="Loading lap chart…" />
 
   const allY = data.series.flatMap((s) => s.points.map((p) => p.y))
@@ -88,6 +79,7 @@ export function LapChart({ tick }) {
           Lap times, top 8 by position — {session.session_name} · {session.circuit_short_name}
         </p>
       </div>
+      {(stale || sStale) && <StaleNote error={errAll} onRetry={retry} updatedAt={updatedAt} />}
       <div className="panel">
         <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Lap time chart">
           {[0.25, 0.5, 0.75].map((f) => {
@@ -132,56 +124,78 @@ export function LapChart({ tick }) {
 }
 
 export function PitStops({ tick }) {
-  const { session, err: sErr } = useSessionData(tick)
-  const [data, setData] = useState(null)
-  const [err, setErr] = useState(null)
+  // Genuine race pit stops only. The old version read the latest session —
+  // during qualifying week that is Qualifying, whose 100+ "pit" rows are
+  // pit-lane exits with no stop duration. The race session is used instead;
+  // before the race starts there is honestly nothing to show yet.
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    updatedAt,
+    retry
+  } = useData(
+    'pitstops-race',
+    async () => {
+      const { meeting, sessions } = await getFinaleSessions()
+      const race = pickSession(sessions, 'Race')
+      if (!race) return { race: null, meeting, rows: [], byNum: {} }
+      const [drivers, pits] = await Promise.all([
+        openf1.drivers(race.session_key),
+        openf1.pit(race.session_key)
+      ])
+      const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
+      const rows = [...pits].sort((a, b) => a.lap_number - b.lap_number)
+      return { race, meeting, rows, byNum }
+    },
+    { deps: [tick], ttlMs: LIVE_TTL }
+  )
 
-  useEffect(() => {
-    if (!session) return
-    let alive = true
-    Promise.all([openf1.drivers(session.session_key), openf1.pit(session.session_key)])
-      .then(([drivers, pits]) => {
-        if (!alive) return
-        const byNum = Object.fromEntries(drivers.map((d) => [d.driver_number, d]))
-        const rows = [...pits].sort((a, b) => a.lap_number - b.lap_number)
-        setData({ byNum, rows })
-      })
-      .catch((e) => alive && setErr(e))
-    return () => {
-      alive = false
-    }
-  }, [session])
+  if (error && !data) return <ErrorBox error={error} onRetry={retry} />
+  if (!data) return <Loading text="Loading pit stops…" />
 
-  const errAll = err || sErr
-  if (errAll) return <ErrorBox error={errAll} />
-  if (!session || !data) return <Loading text="Loading pit stops…" />
+  const { race, rows, byNum } = data
+  const hasDurations = rows.some((p) => p.pit_duration != null)
 
   return (
     <div>
       <div className="page-head">
         <h1>Pit stops</h1>
         <p>
-          {session.session_name} · {session.circuit_short_name} · {data.rows.length} stop{data.rows.length === 1 ? '' : 's'}
+          {race
+            ? `${race.session_name} · ${race.circuit_short_name} · ${rows.length} stop${rows.length === 1 ? '' : 's'}`
+            : 'Abu Dhabi Grand Prix — race pit stops'}
         </p>
       </div>
-      {data.rows.length === 0 ? (
+      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
+      {!race && (
         <div className="panel">
-          <p style={{ margin: 0 }}>No pit stops recorded in this session yet.</p>
+          <p style={{ margin: 0 }}>
+            No race session found yet. Pit stops will appear here once the Abu Dhabi Grand Prix
+            race session starts.
+          </p>
         </div>
-      ) : (
+      )}
+      {race && rows.length === 0 && (
+        <div className="panel">
+          <p style={{ margin: 0 }}>No pit stops recorded in the race yet.</p>
+        </div>
+      )}
+      {race && rows.length > 0 && (
         <div className="table-wrap">
-          <table className="data">
+          <table className="data compact">
             <thead>
               <tr>
                 <th>Lap</th>
                 <th>Driver</th>
-                <th>Stop time</th>
-                <th>Duration</th>
+                <th>Time (Dhaka)</th>
+                {hasDurations && <th>Duration</th>}
               </tr>
             </thead>
             <tbody>
-              {data.rows.map((p, i) => {
-                const d = data.byNum[p.driver_number] || {}
+              {rows.map((p, i) => {
+                const d = byNum[p.driver_number] || {}
                 return (
                   <tr key={`${p.driver_number}-${p.lap_number}-${i}`}>
                     <td className="num">{p.lap_number}</td>
@@ -191,7 +205,7 @@ export function PitStops({ tick }) {
                     <td className="num">
                       {dhakaTime(p.date, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                     </td>
-                    <td className="num">{p.pit_duration != null ? `${p.pit_duration.toFixed(1)}s` : '—'}</td>
+                    {hasDurations && <td className="num">{p.pit_duration != null ? `${p.pit_duration.toFixed(1)}s` : '—'}</td>}
                   </tr>
                 )
               })}

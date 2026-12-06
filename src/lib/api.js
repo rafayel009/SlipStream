@@ -390,6 +390,20 @@ export function shortTeam(name) {
   return TEAM_SHORT[name] || name
 }
 
+// Display-time sanitizer for Wikipedia-derived text. A stripped template can
+// leave empty parentheses behind ("1:20.901 ()", "The Silverstone Circuit
+// ( ) is …") — and a value parsed by older code and served from cache can
+// carry them too. Applied at render time so no empty "()" can ever reach
+// the screen, even from stale cached data. Only empty parens are removed;
+// parens with content ("(McLaren MCL39, 2025)") are untouched.
+export function cleanDisplayText(s) {
+  if (!s) return s
+  let v = String(s)
+  // Loop: "(( ))" collapses to "()" on the first pass, then to "".
+  while (/\(\s*\)/.test(v)) v = v.replace(/\(\s*\)/g, '')
+  return v.replace(/\s{2,}/g, ' ').trim()
+}
+
 // Race-control category labels arrive as camelCase ("SessionStatus") and
 // the pill uppercases them, so they read "SESSIONSTATUS". Split them into
 // words first ("Session Status").

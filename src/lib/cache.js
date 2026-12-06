@@ -12,7 +12,7 @@ const MIN = 60 * 1000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 
-const LS_KEY = 'slipstream-cache-v1'
+const LS_KEY = 'slipstream-cache-v2'
 const LS_MAX_ENTRIES = 60
 const LS_MAX_ENTRY_BYTES = 400 * 1024 // skip localStorage for huge payloads
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { jolpica, getCircuitWiki } from '../lib/api'
+import { jolpica, getCircuitWiki, cleanDisplayText } from '../lib/api'
 import { buildCalendarCircuits, wikiTitleFor, canonicalCircuitId } from '../lib/data'
 import { useData } from '../lib/useData'
 import { SectionTitle, Loading, ErrorBox, StaleNote } from '../components/ui'
@@ -79,17 +79,20 @@ export function CircuitDetail({ circuitId }) {
     setImgBroken(false)
   }, [id])
 
+  // Facts come from Wikipedia and may be served from cache — including
+  // entries parsed by older code. Sanitize at render time so an empty "()"
+  // left by a stripped template can never reach the screen.
   const facts = useMemo(() => {
     if (!data?.wiki) return []
     const f = data.wiki.facts || {}
     const rows = []
-    if (f.length) rows.push(['Lap length', `${f.length} km`])
-    if (f.turns) rows.push(['Corners', f.turns])
-    if (f.lapRecord) rows.push(['Lap record', f.lapRecord])
-    if (f.opened) rows.push(['Opened', f.opened])
-    if (f.capacity) rows.push(['Capacity', f.capacity])
-    if (f.designer) rows.push(['Designer', f.designer])
-    return rows
+    if (f.length) rows.push(['Lap length', cleanDisplayText(`${f.length} km`)])
+    if (f.turns) rows.push(['Corners', cleanDisplayText(f.turns)])
+    if (f.lapRecord) rows.push(['Lap record', cleanDisplayText(f.lapRecord)])
+    if (f.opened) rows.push(['Opened', cleanDisplayText(f.opened)])
+    if (f.capacity) rows.push(['Capacity', cleanDisplayText(f.capacity)])
+    if (f.designer) rows.push(['Designer', cleanDisplayText(f.designer)])
+    return rows.filter(([, v]) => v)
   }, [data])
 
   if (error && !data) return <ErrorBox error={error} onRetry={retry} />
@@ -98,7 +101,15 @@ export function CircuitDetail({ circuitId }) {
   const { meta, wiki, winners } = data
   const lat = meta.Location?.lat
   const lng = meta.Location?.long
-  const extractParas = (wiki?.extract || '').split('\n').filter(Boolean).slice(0, 2)
+  // Wikipedia's own plaintext extract can contain empty parens itself
+  // ("The Silverstone Circuit ( ) is …") — sanitize at render time, same
+  // as the facts above, so stale cached extracts are cleaned too.
+  const extractParas = (wiki?.extract || '')
+    .split('\n')
+    .filter(Boolean)
+    .map(cleanDisplayText)
+    .filter(Boolean)
+    .slice(0, 2)
 
   return (
     <div>

@@ -1,0 +1,1 @@
+{"dependencies":{"react":"^18.3.1","react-dom":"^18.3.1"},"description":"SlipStream — live F1 telemetry dashboard (2026 championship season + 2027 calendar)","devDependencies":{"@vitejs/plugin-react":"^4.3.4","vite":"^6.0.11"},"name":"slipstream","private":true,"scripts":{"build":"vite build","dev":"vite","preview":"vite preview"},"type":"module","version":"1.0.0"}

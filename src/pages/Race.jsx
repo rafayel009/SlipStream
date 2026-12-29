@@ -9,7 +9,8 @@ function raceDateTime(r) {
 
 export default function Race({ tick }) {
   const { data, loading, error, stale, updatedAt, retry } = useData(
-    'race',
+    // v2: result now also carries sessions2027.
+    'race-v2',
     async () => {
       const [races, drivers, constructors, last, latest, sessions2027] = await Promise.all([
         jolpica.schedule(2026),

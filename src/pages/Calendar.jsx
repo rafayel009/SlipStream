@@ -174,7 +174,9 @@ const SESSION_LABELS = [
 export function RaceDetail({ season, round }) {
   const roundNum = Number(round)
   const { data, loading, error, stale, updatedAt, retry } = useData(
-    `race-detail:${season}:${roundNum}`,
+    // v2: 2027 detail now carries sessions27 — old cached entries lack it
+    // and would show the "could not load" row until their TTL expired.
+    `race-detail-v2:${season}:${roundNum}`,
     async () => {
       if (season === '2027') {
         const sessions2027 = await get2027SessionsByRound().catch(() => ({}))

@@ -23,9 +23,9 @@ App & alerts.
 
 The 2027 calendar is the officially announced one (F1/FIA): 24 races,
 10 sprints, testing in Bahrain 24–27 Feb 2027, opener Bahrain 12–14 Mar,
-finale Abu Dhabi 10–12 Dec. **2027 session start times have not been
-published** — the app shows dates only and links to the formula1.com
-2027 schedule. Where a source lacks a fact, the app leaves it out
+finale Abu Dhabi 10–12 Dec. **2027 session start times are published**
+(verified against formula1.com on 29 Dec 2026) — the app pulls them live
+from OpenF1 and shows them in Asia/Dhaka time. Where a source lacks a fact, the app leaves it out
 rather than inventing it.
 
 ## Run locally

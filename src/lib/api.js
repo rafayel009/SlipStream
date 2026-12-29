@@ -43,6 +43,30 @@ export function pickSession(sessions, name) {
   return sessions.find((s) => s.session_name === name) || null
 }
 
+// 2027 session start times ARE published (formula1.com 2027 schedule,
+// verified 29 Dec 2026 against the Bahrain GP page) and OpenF1 carries
+// every session. Group them by championship round: OpenF1's 2027 meetings
+// in date order, pre-season testing excluded, line up 1:1 with
+// CALENDAR_2027's rounds. Matching by meeting_key (not by date) matters —
+// Las Vegas runs Saturday night local, so its sessions fall on the next
+// UTC date. Returns { [round]: sessions sorted by start }.
+export async function get2027SessionsByRound() {
+  const [meetings, sessions] = await Promise.all([
+    openf1.meetings(2027),
+    openf1.sessions('year=2027')
+  ])
+  const gps = (meetings || [])
+    .filter((m) => !/pre-season testing/i.test(m.meeting_name || ''))
+    .sort((a, b) => new Date(a.date_start) - new Date(b.date_start))
+  const byRound = {}
+  gps.forEach((m, i) => {
+    byRound[i + 1] = (sessions || [])
+      .filter((s) => s.meeting_key === m.meeting_key)
+      .sort((a, b) => new Date(a.date_start) - new Date(b.date_start))
+  })
+  return byRound
+}
+
 // ---------- Jolpica ----------
 export const jolpica = {
   schedule: (year) => fetchJSON(`${JOLPICA}/${year}.json`).then((d) => d.MRData.RaceTable.Races),

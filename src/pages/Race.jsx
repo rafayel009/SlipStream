@@ -1,4 +1,4 @@
-import { jolpica, openf1, dhakaTime, raceGaps, shortTeam, currentTeam } from '../lib/api'
+import { jolpica, openf1, get2027SessionsByRound, dhakaTime, raceGaps, shortTeam, currentTeam } from '../lib/api'
 import { useData } from '../lib/useData'
 import { SectionTitle, Stat, Chip, Countdown, Loading, ErrorBox, PosChip, StaleNote } from '../components/ui'
 import { CALENDAR_2027 } from '../lib/data'
@@ -11,14 +11,15 @@ export default function Race({ tick }) {
   const { data, loading, error, stale, updatedAt, retry } = useData(
     'race',
     async () => {
-      const [races, drivers, constructors, last, latest] = await Promise.all([
+      const [races, drivers, constructors, last, latest, sessions2027] = await Promise.all([
         jolpica.schedule(2026),
         jolpica.driverStandings(2026),
         jolpica.constructorStandings(2026),
         jolpica.lastResults(2026),
-        openf1.latestSession().catch(() => null)
+        openf1.latestSession().catch(() => null),
+        get2027SessionsByRound().catch(() => ({}))
       ])
-      return { races, drivers, constructors, last, latest }
+      return { races, drivers, constructors, last, latest, sessions2027 }
     },
     { deps: [tick], ttlMs: 5 * 60 * 1000 }
   )
@@ -26,7 +27,7 @@ export default function Race({ tick }) {
   if (error && !data) return <ErrorBox error={error} onRetry={retry} />
   if (!data) return <Loading text="Loading race weekend…" />
 
-  const { races, drivers, constructors, last, latest } = data
+  const { races, drivers, constructors, last, latest, sessions2027 } = data
   const now = Date.now()
   const lastGaps = last ? raceGaps(last.Results) : null
   const upcoming = races.filter((r) => raceDateTime(r) > now - 3 * 3600 * 1000)
@@ -34,6 +35,7 @@ export default function Race({ tick }) {
   const isFinale = next && races[races.length - 1].round === next.round
   const champion = drivers[0]
   const opener2027 = CALENDAR_2027[0]
+  const openerRace2027 = (sessions2027?.[opener2027.round] || []).find((s) => s.session_name === 'Race')
 
   return (
     <div>
@@ -76,7 +78,10 @@ export default function Race({ tick }) {
           <h1>{champion ? `${champion.Driver.givenName} ${champion.Driver.familyName} — World Champion` : 'Season complete'}</h1>
           <p>
             {champion ? `${champion.points} points · ${champion.Constructors[0]?.name || ''}` : ''}
-            {' '}Next up: {opener2027.name}, {opener2027.city} — {opener2027.start} to {opener2027.end} (session times TBC).
+            {' '}Next up: {opener2027.name}, {opener2027.city} — {opener2027.start} to {opener2027.end}
+            {openerRace2027
+              ? `, race ${dhakaTime(openerRace2027.date_start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} (Dhaka).`
+              : '.'}
           </p>
           <div className="hero-row">
             <a className="btn btn-red" href="#/calendar">

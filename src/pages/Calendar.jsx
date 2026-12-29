@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { jolpica, fetchJSON, dhakaTime, raceGaps, shortTeam } from '../lib/api'
+import { jolpica, fetchJSON, get2027SessionsByRound, dhakaTime, raceGaps, shortTeam } from '../lib/api'
 import { useData } from '../lib/useData'
 import { SectionTitle, Chip, Loading, ErrorBox, StaleNote } from '../components/ui'
 import { CALENDAR_2027, TESTING_2027, F1_2027_SCHEDULE_URL } from '../lib/data'
@@ -44,6 +44,13 @@ export function Calendar({ tick }) {
   )
   const races = data?.races || null
   const winners = data?.winners || {}
+  // 2027 session times are published and come live from OpenF1, grouped
+  // by round. If that fetch fails the cards still show the dates.
+  const { data: sessions2027 } = useData(
+    'calendar-2027-sessions',
+    () => get2027SessionsByRound().catch(() => ({})),
+    { deps: [tick], ttlMs: HOUR, enabled: season === '2027' }
+  )
 
   return (
     <div>
@@ -64,15 +71,17 @@ export function Calendar({ tick }) {
       {season === '2027' && (
         <>
           <div className="note">
-            2027 session start times have <b>not been published yet</b> — dates only, for now.
-            Source:{' '}
+            2027 session start times are <b>published</b> — race starts below are shown in
+            Asia/Dhaka time, and each race page lists the full weekend. Source:{' '}
             <a href={F1_2027_SCHEDULE_URL} target="_blank" rel="noreferrer">
               formula1.com 2027 schedule
             </a>
             . Pre-season testing: Bahrain, {TESTING_2027.start} – {TESTING_2027.end}.
           </div>
           <div className="grid grid-2">
-            {CALENDAR_2027.map((r) => (
+            {CALENDAR_2027.map((r) => {
+              const raceSession = (sessions2027?.[r.round] || []).find((s) => s.session_name === 'Race')
+              return (
               <a className="cal-card" key={r.round} href={`#/race-detail/2027/${r.round}`}>
                 <div className="round">Round {r.round}</div>
                 <h3>{r.name}</h3>
@@ -81,6 +90,19 @@ export function Calendar({ tick }) {
                 </p>
                 <p>
                   {r.start} – {r.end}
+                  {raceSession && (
+                    <>
+                      {' '}· Race{' '}
+                      {dhakaTime(raceSession.date_start, {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })}{' '}
+                      (Dhaka)
+                    </>
+                  )}
                 </p>
                 <div className="cal-chips">
                   {r.sprint && <Chip kind="sprint"><span>Sprint</span></Chip>}
@@ -88,7 +110,8 @@ export function Calendar({ tick }) {
                 </div>
                 {r.note && <p style={{ marginTop: 6 }}>{r.note}</p>}
               </a>
-            ))}
+              )
+            })}
           </div>
         </>
       )}
@@ -154,7 +177,11 @@ export function RaceDetail({ season, round }) {
     `race-detail:${season}:${roundNum}`,
     async () => {
       if (season === '2027') {
-        return { y27: CALENDAR_2027.find((r) => r.round === roundNum) || null }
+        const sessions2027 = await get2027SessionsByRound().catch(() => ({}))
+        return {
+          y27: CALENDAR_2027.find((r) => r.round === roundNum) || null,
+          sessions27: sessions2027[roundNum] || []
+        }
       }
       const [races, results] = await Promise.all([
         jolpica.schedule(2026),
@@ -180,8 +207,9 @@ export function RaceDetail({ season, round }) {
           </p>
         </div>
         <div className="note">
-          Session start times for 2027 have not been published yet. Weekend: {r.start} – {r.end}
-          {r.sprint ? ' · Sprint weekend.' : '.'} See the official{' '}
+          Weekend: {r.start} – {r.end}
+          {r.sprint ? ' · Sprint weekend.' : '.'} Session times below are in Asia/Dhaka
+          time. See the official{' '}
           <a href={F1_2027_SCHEDULE_URL} target="_blank" rel="noreferrer">
             formula1.com 2027 schedule
           </a>
@@ -192,16 +220,26 @@ export function RaceDetail({ season, round }) {
         <div className="table-wrap">
           <table className="data compact">
             <tbody>
-              {['Practice 1', 'Practice 2', 'Practice 3', 'Qualifying', 'Race'].map((s) => (
-                <tr key={s}>
-                  <td>{s}</td>
-                  <td className="num">TBC</td>
-                </tr>
-              ))}
-              {r.sprint && (
+              {(data.sessions27 || []).length > 0 ? (
+                data.sessions27.map((s) => (
+                  <tr key={s.session_key}>
+                    <td>{s.session_name}</td>
+                    <td className="num">
+                      {dhakaTime(s.date_start, {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })}{' '}
+                      (Dhaka)
+                    </td>
+                  </tr>
+                ))
+              ) : (
                 <tr>
-                  <td>Sprint</td>
-                  <td className="num">TBC</td>
+                  <td>Session times</td>
+                  <td className="num">Could not load — check formula1.com</td>
                 </tr>
               )}
             </tbody>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { jolpica, fetchJSON, dhakaTime } from '../lib/api'
+import { jolpica, fetchJSON, get2027SessionsByRound, dhakaTime } from '../lib/api'
+import { CALENDAR_2027 } from '../lib/data'
 import { useData } from '../lib/useData'
 import { SectionTitle, Loading, ErrorBox } from '../components/ui'
 
@@ -43,8 +44,20 @@ export default function AppAlerts({ tick }) {
   // else; on failure it shows an error with Retry instead of pretending
   // there are no sessions left.
   const { data: schedule, error: schedErr, retry: schedRetry } = useData(
-    'alerts-schedule-2026',
-    () => jolpica.schedule(2026).then(sessionList),
+    'alerts-schedule-2026-2027',
+    async () => {
+      const [races2026, sessions2027] = await Promise.all([
+        jolpica.schedule(2026),
+        get2027SessionsByRound().catch(() => ({}))
+      ])
+      const list2027 = []
+      for (const r of CALENDAR_2027) {
+        for (const s of sessions2027[r.round] || []) {
+          list2027.push({ race: r.name, label: s.session_name, at: new Date(s.date_start).getTime() })
+        }
+      }
+      return [...sessionList(races2026), ...list2027].sort((a, b) => a.at - b.at)
+    },
     { deps: [tick], ttlMs: 60 * 60 * 1000 }
   )
 
@@ -247,7 +260,7 @@ export default function AppAlerts({ tick }) {
       {schedErr && !schedule && <ErrorBox error={schedErr} onRetry={schedRetry} />}
       {!schedule && !schedErr && <Loading text="Loading session schedule…" />}
       {schedule && upcomingAlerts.length === 0 && (
-        <p className="muted">No further 2026 sessions to alert on. 2027 session times are not published yet — alerts arm once F1 publishes them.</p>
+        <p className="muted">No upcoming sessions to alert on right now.</p>
       )}
       {schedule && upcomingAlerts.length > 0 && (
         <div className="table-wrap">
@@ -288,8 +301,8 @@ export default function AppAlerts({ tick }) {
         </div>
       )}
       <p className="muted small">
-        Times are shown in Asia/Dhaka. 2027 session times are TBC — the schedule will pick
-        them up once published.
+        Times are shown in Asia/Dhaka. The schedule includes the published 2027
+        sessions, starting with Practice 1 at the Bahrain Grand Prix.
       </p>
     </div>
   )

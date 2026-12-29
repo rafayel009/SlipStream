@@ -1,6 +1,7 @@
 // Static data that cannot come from a live API.
 // 2027 calendar: the officially announced F1/FIA calendar (24 races, 10 sprints).
-// Session start times for 2027 have NOT been published — dates only.
+// Session start times for 2027 are published — they come live from OpenF1
+// (get2027SessionsByRound in lib/api.js), so only the dates live here.
 
 export const CALENDAR_2027 = [
   { round: 1, name: 'Bahrain Grand Prix', circuit: 'Bahrain International Circuit', circuitId: 'bahrain', city: 'Sakhir', country: 'Bahrain', start: '2027-03-12', end: '2027-03-14', raceDay: '2027-03-14', sprint: true, lat: '26.0325', long: '50.5106' },

@@ -1,4 +1,6 @@
-import { getFinaleSessions, pickSession, openf1, fmtLap, fmtGap, dhakaTime } from '../lib/api'
+import { useState } from 'react'
+import { getFinaleSessions, get2027SessionsByRound, pickSession, openf1, fmtLap, fmtGap, dhakaTime } from '../lib/api'
+import { CALENDAR_2027 } from '../lib/data'
 import { useData } from '../lib/useData'
 import { SectionTitle, Loading, ErrorBox, DriverTag, StaleNote } from '../components/ui'
 
@@ -6,8 +8,14 @@ import { SectionTitle, Loading, ErrorBox, DriverTag, StaleNote } from '../compon
 // A missing segment time means the driver set no time in that segment
 // (eliminated, or stopped on track) — the official classification, not a bug.
 export default function Qualifying({ tick }) {
+  const [season, setSeason] = useState('2027')
+  const { data: sessions2027 } = useData(
+    'qualifying-2027-sessions',
+    () => get2027SessionsByRound().catch(() => ({})),
+    { deps: [tick], ttlMs: 60 * 60 * 1000, enabled: season === '2027' }
+  )
   const { data: q, loading, error, stale, updatedAt, retry } = useData(
-    'qualifying',
+    'qualifying-2026-previous',
     async () => {
       const { meeting, sessions } = await getFinaleSessions()
       const session = pickSession(sessions, 'Qualifying')
@@ -18,8 +26,40 @@ export default function Qualifying({ tick }) {
       ])
       return { meeting, session, rows, drivers }
     },
-    { deps: [tick], ttlMs: 60 * 60 * 1000 }
+    { deps: [tick], ttlMs: 60 * 60 * 1000, enabled: season === '2026' }
   )
+
+  if (season === '2027') {
+    const opener = CALENDAR_2027[0]
+    const weekend = sessions2027?.[opener.round] || []
+    return (
+      <div>
+        <div className="page-head">
+          <h1>Qualifying</h1>
+          <p>2027 season · Current — next qualifying session first.</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <button className="btn btn-red" onClick={() => setSeason('2027')}><span>2027 season · Current</span></button>
+          <button className="btn" onClick={() => setSeason('2026')}><span>2026 · Previous</span></button>
+        </div>
+        <div className="hero">
+          <div className="kicker">2027 · Round {opener.round} · {opener.circuit}</div>
+          <h1>{opener.name} qualifying</h1>
+          <p>{opener.city}, {opener.country} · {opener.start} to {opener.end}. No 2027 qualifying times yet — the session has not run.</p>
+          <div className="hero-row">
+            <a className="btn btn-red" href="#/race-detail/2027/1"><span>Bahrain weekend →</span></a>
+            <a className="btn" href="#/calendar"><span>2027 calendar →</span></a>
+          </div>
+        </div>
+        <SectionTitle>Bahrain 2027 weekend sessions (Dhaka)</SectionTitle>
+        <div className="table-wrap"><table className="data compact"><tbody>
+          {weekend.length > 0 ? weekend.map((x) => (
+            <tr key={x.session_key}><td>{x.session_name}</td><td className="num">{dhakaTime(x.date_start, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Dhaka)</td></tr>
+          )) : <tr><td>Session times</td><td className="num">Loading from OpenF1…</td></tr>}
+        </tbody></table></div>
+      </div>
+    )
+  }
 
   if (error && !q) return <ErrorBox error={error} onRetry={retry} />
   if (!q) return <Loading text="Loading qualifying…" />
@@ -43,7 +83,11 @@ export default function Qualifying({ tick }) {
   return (
     <div>
       <div className="page-head">
-        <h1>Qualifying</h1>
+        <h1>Qualifying · 2026 previous</h1>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <button className="btn" onClick={() => setSeason('2027')}><span>2027 season · Current</span></button>
+          <button className="btn btn-red" onClick={() => setSeason('2026')}><span>2026 · Previous</span></button>
+        </div>
         <p>
           {meeting.meeting_official_name || meeting.meeting_name} · {meeting.circuit_short_name} ·{' '}
           {dhakaTime(session.date_start, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} (Dhaka)

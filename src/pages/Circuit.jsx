@@ -26,7 +26,7 @@ export function Circuit({ tick }) {
       <div className="page-head">
         <h1>Circuit</h1>
         <p>
-          All {circuits.length} venues on the 2026 and 2027 calendars — layout, facts and history.
+          All {circuits.length} venues on the current 2027 and previous 2026 calendars — layout, facts and history.
         </p>
       </div>
       {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}

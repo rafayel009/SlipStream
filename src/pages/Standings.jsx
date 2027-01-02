@@ -1,12 +1,15 @@
+import { useState } from 'react'
 import { jolpica, dhakaTime, currentTeam, shortTeam, raceGaps } from '../lib/api'
+import { CALENDAR_2027, TESTING_2027 } from '../lib/data'
 import { useData } from '../lib/useData'
 import { SectionTitle, Loading, ErrorBox, StaleNote } from '../components/ui'
 
 const HOUR = 60 * 60 * 1000
 
 export function Standings({ tick }) {
+  const [season, setSeason] = useState('2027')
   const { data, loading, error, stale, updatedAt, retry } = useData(
-    'standings',
+    'standings-2026-previous',
     async () => {
       const [drivers, constructors] = await Promise.all([
         jolpica.driverStandings(2026),
@@ -14,17 +17,48 @@ export function Standings({ tick }) {
       ])
       return { drivers, constructors }
     },
-    { deps: [tick], ttlMs: HOUR }
+    { deps: [tick], ttlMs: HOUR, enabled: season === '2026' }
   )
 
+  if (season === '2027') {
+    return (
+      <div>
+        <div className="page-head">
+          <h1>Standings</h1>
+          <p>2027 FIA Formula One World Championship — current season, pre-season.</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <button className="btn btn-red" onClick={() => setSeason('2027')}><span>2027 season · Current</span></button>
+          <button className="btn" onClick={() => setSeason('2026')}><span>2026 · Previous</span></button>
+        </div>
+        <div className="hero">
+          <div className="kicker">2027 season · No races yet</div>
+          <h1>Season starts 14 March 2027</h1>
+          <p>Round 1: {CALENDAR_2027[0].name}, {CALENDAR_2027[0].city} — race Sunday 14 March, 21:00 (Dhaka). Pre-season testing: {TESTING_2027.circuit}, {TESTING_2027.start} to {TESTING_2027.end}. Standings will appear here after the first race; no points have been scored yet.</p>
+          <div className="hero-row">
+            <a className="btn btn-red" href="#/calendar"><span>2027 calendar →</span></a>
+          </div>
+        </div>
+        <SectionTitle>2027 calendar at a glance</SectionTitle>
+        <div className="table-wrap"><table className="data compact"><thead><tr><th>Round</th><th>Grand Prix</th><th>Circuit</th><th>Race day</th></tr></thead><tbody>
+          {CALENDAR_2027.map((r) => (<tr key={r.round}><td className="num">{r.round}</td><td>{r.name}</td><td>{r.circuit}</td><td className="num">{r.raceDay}</td></tr>))}
+        </tbody></table></div>
+      </div>
+    )
+  }
+
   if (error && !data) return <ErrorBox error={error} onRetry={retry} />
-  if (!data) return <Loading text="Loading standings…" />
+  if (!data) return <Loading text="Loading 2026 previous standings…" />
 
   return (
     <div>
       <div className="page-head">
         <h1>Standings</h1>
-        <p>2026 FIA Formula One World Championship — after the Abu Dhabi finale.</p>
+        <p>2026 · Previous season — final standings after the Abu Dhabi finale.</p>
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <button className="btn" onClick={() => setSeason('2027')}><span>2027 season · Current</span></button>
+          <button className="btn btn-red" onClick={() => setSeason('2026')}><span>2026 · Previous</span></button>
+        </div>
       </div>
       {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
@@ -104,7 +138,7 @@ export function RaceResult({ tick }) {
   return (
     <div>
       <div className="page-head">
-        <h1>Race result</h1>
+        <h1>Race result · 2026 previous</h1>
         <p>
           {race.raceName} · {race.Circuit.circuitName} ·{' '}
           {dhakaTime(`${race.date}T${race.time || '00:00:00Z'}`, { day: 'numeric', month: 'long', year: 'numeric' })}

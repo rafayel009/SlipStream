@@ -7,7 +7,7 @@
 // network-first with a cache fallback for offline use; other same-origin
 // GETs are stale-while-revalidate. Bumping CACHE also drops the v1 cache
 // on activate.
-const CACHE = 'slipstream-v2'
+const CACHE = 'slipstream-v3'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', (event) => {

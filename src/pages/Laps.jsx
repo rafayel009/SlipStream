@@ -172,14 +172,14 @@ export function PitStops({ tick }) {
         <p>
           {race
             ? `${race.session_name} · ${race.circuit_short_name} · ${rows.length} stop${rows.length === 1 ? '' : 's'}`
-            : 'Abu Dhabi Grand Prix — race pit stops'}
+            : '2026 previous season — Abu Dhabi Grand Prix race pit stops'}
         </p>
       </div>
       {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
       {!race && (
         <div className="panel">
           <p style={{ margin: 0 }}>
-            No race session found yet. Pit stops will appear here once the Abu Dhabi Grand Prix
+            No race session found yet. Pit stops will appear here once the 2027 Bahrain Grand Prix
             race session starts.
           </p>
         </div>

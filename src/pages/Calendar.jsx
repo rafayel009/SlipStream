@@ -26,7 +26,7 @@ function statusChip(r) {
 }
 
 export function Calendar({ tick }) {
-  const [season, setSeason] = useState('2026')
+  const [season, setSeason] = useState('2027')
   // The 2026 calendar comes from Jolpica exactly as published, including
   // the Round 16 Bahrain Grand Prix at Sepang. It is not re-derived here.
   const { data, loading, error, stale, updatedAt, retry } = useData(
@@ -56,15 +56,15 @@ export function Calendar({ tick }) {
     <div>
       <div className="page-head">
         <h1>Calendar</h1>
-        <p>Every Grand Prix — the 2026 championship season and the officially announced 2027 calendar.</p>
+        <p>Every Grand Prix — the current 2027 championship season first, with the completed 2026 season kept as previous.</p>
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <button className={`btn${season === '2026' ? ' btn-red' : ''}`} onClick={() => setSeason('2026')}>
-          <span>2026 season</span>
-        </button>
         <button className={`btn${season === '2027' ? ' btn-red' : ''}`} onClick={() => setSeason('2027')}>
-          <span>2027 season</span>
+          <span>2027 season · Current</span>
+        </button>
+        <button className={`btn${season === '2026' ? ' btn-red' : ''}`} onClick={() => setSeason('2026')}>
+          <span>2026 · Previous</span>
         </button>
       </div>
 

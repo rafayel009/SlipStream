@@ -170,7 +170,7 @@ export default function App() {
                   <i />
                   <i />
                 </span>
-                <span className="brand-sub">F1 Telemetry</span>
+                <span className="brand-sub">F1 Telemetry · 2027</span>
               </span>
             </span>
           </a>

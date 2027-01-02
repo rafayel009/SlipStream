@@ -10,7 +10,7 @@ function raceDateTime(r) {
 export default function Race({ tick }) {
   const { data, loading, error, stale, updatedAt, retry } = useData(
     // v2: result now also carries sessions2027.
-    'race-v2',
+    'race-v3-2027-current',
     async () => {
       const [races, drivers, constructors, last, latest, sessions2027] = await Promise.all([
         jolpica.schedule(2026),
@@ -25,15 +25,14 @@ export default function Race({ tick }) {
     { deps: [tick], ttlMs: 5 * 60 * 1000 }
   )
 
-  if (error && !data) return <ErrorBox error={error} onRetry={retry} />
-  if (!data) return <Loading text="Loading race weekend…" />
-
-  const { races, drivers, constructors, last, latest, sessions2027 } = data
+  // 2027 is current: the hero must show even if the 2026 previous-season
+  // feeds are slow or fail, so fall back to empty previous-season data.
+  const { races = [], drivers = [], constructors = [], last = null, latest = null, sessions2027 = {} } = data || {}
   const now = Date.now()
   const lastGaps = last ? raceGaps(last.Results) : null
   const upcoming = races.filter((r) => raceDateTime(r) > now - 3 * 3600 * 1000)
   const next = upcoming[0] || null
-  const isFinale = next && races[races.length - 1].round === next.round
+  const isFinale = next && races[races.length - 1]?.round === next.round
   const champion = drivers[0]
   const opener2027 = CALENDAR_2027[0]
   const openerRace2027 = (sessions2027?.[opener2027.round] || []).find((s) => s.session_name === 'Race')
@@ -42,9 +41,9 @@ export default function Race({ tick }) {
     <div>
       <div className="page-head">
         <h1>Race</h1>
-        <p>Live from the season finale — and everything around it.</p>
+        <p>The 2027 season is current — next race first, 2026 kept below as previous.</p>
       </div>
-      {stale && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
+      {(stale || (error && !data)) && <StaleNote error={error} onRetry={retry} updatedAt={updatedAt} />}
 
       {next ? (
         <div className="hero">
@@ -75,26 +74,39 @@ export default function Race({ tick }) {
         </div>
       ) : (
         <div className="hero">
-          <div className="kicker">2026 season complete</div>
-          <h1>{champion ? `${champion.Driver.givenName} ${champion.Driver.familyName} — World Champion` : 'Season complete'}</h1>
+          <div className="kicker">2027 season · Round {opener2027.round} · {opener2027.circuit}</div>
+          <h1>{opener2027.name}</h1>
           <p>
-            {champion ? `${champion.points} points · ${champion.Constructors[0]?.name || ''}` : ''}
-            {' '}Next up: {opener2027.name}, {opener2027.city} — {opener2027.start} to {opener2027.end}
+            {opener2027.city}, {opener2027.country} · {opener2027.start} to {opener2027.end}
             {openerRace2027
-              ? `, race ${dhakaTime(openerRace2027.date_start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} (Dhaka).`
-              : '.'}
+              ? ` · Race ${dhakaTime(openerRace2027.date_start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} (Dhaka)`
+              : ''}
           </p>
           <div className="hero-row">
-            <a className="btn btn-red" href="#/calendar">
-              <span>2027 calendar →</span>
-            </a>
+            {openerRace2027 && <Countdown targetIso={openerRace2027.date_start} />}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a className="btn btn-red" href="#/calendar">
+                <span>2027 calendar →</span>
+              </a>
+              <a className="btn" href="#/race-detail/2027/1">
+                <span>Bahrain weekend →</span>
+              </a>
+            </div>
           </div>
         </div>
       )}
 
+      <SectionTitle>2027 season</SectionTitle>
+      <div className="grid grid-4">
+        <Stat label="Season opener" value="Bahrain GP" sub="14 Mar 2027 · 21:00 Dhaka" accent />
+        <Stat label="Pre-season testing" value="Bahrain" sub="24–27 Feb 2027" />
+        <Stat label="Rounds" value={String(CALENDAR_2027.length)} sub="2027 calendar" />
+        <Stat label="Finale" value="Abu Dhabi GP" sub="12 Dec 2027" />
+      </div>
+
       {latest && (
         <div className="panel">
-          <h3>Latest session on OpenF1</h3>
+          <h3>Latest session on OpenF1 · 2026 previous season</h3>
           <p style={{ margin: 0 }}>
             <b>{latest.session_name}</b> — {latest.circuit_short_name} ·{' '}
             {dhakaTime(latest.date_start, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Dhaka)
@@ -102,7 +114,7 @@ export default function Race({ tick }) {
         </div>
       )}
 
-      <SectionTitle right={<a href="#/standings">Full standings →</a>}>Championship snapshot</SectionTitle>
+      <SectionTitle right={<a href="#/standings">Full standings →</a>}>2026 · Previous season — championship snapshot</SectionTitle>
       <div className="grid grid-4">
         <Stat label="Drivers' champion" value={champion ? `${champion.Driver.familyName}` : '—'} sub={champion ? `${champion.points} pts · ${currentTeam(champion)}` : ''} accent />
         <Stat label="Constructors' champion" value={constructors[0]?.Constructor.name || '—'} sub={constructors[0] ? `${constructors[0].points} pts` : ''} />
@@ -112,7 +124,7 @@ export default function Race({ tick }) {
 
       {last && (
         <>
-          <SectionTitle right={<a href="#/result">Full result →</a>}>Last race — {last.raceName}</SectionTitle>
+          <SectionTitle right={<a href="#/result">Full result →</a>}>2026 · Previous season — last race: {last.raceName}</SectionTitle>
           <div className="tower">
             {last.Results.slice(0, 5).map((r) => (
               <div className="tower-row" key={r.Driver.driverId}>

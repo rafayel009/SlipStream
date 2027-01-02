@@ -133,6 +133,23 @@ button { font-family: inherit; cursor: pointer; }
 .nav-pill span { display: inline-block; transform: skewX(14deg); }
 .nav-pill:hover { border-color: var(--red); color: #fff; }
 .nav-pill.active { background: var(--red); border-color: var(--red); color: #fff; }
+button.nav-pill { cursor: pointer; }
+.nav-group.open { border-color: var(--red); color: #fff; }
+/* Sub-menu: second row of pills under the top nav (grouped sections). */
+.subnav {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 16px 12px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subnav-pill { font-size: 12px; padding: 6px 12px; background: rgba(225, 6, 0, 0.08); }
+@media (max-width: 560px) {
+  .nav { padding: 8px 10px 10px; gap: 6px; }
+  .nav-pill { padding: 7px 10px; font-size: 12px; }
+  .subnav { padding: 0 10px 10px; gap: 6px; }
+}
 
 /* ---------- buttons ---------- */
 .btn {
@@ -564,3 +581,15 @@ table.data.compact th, table.data.compact td { padding: 8px 8px; }
   table.data.quali-table .num { font-size: 14px; }
   table.data.quali-table .driver-team { display: none; }
 }
+
+/* Current-race hub cards — clean grid, phone-first. */
+.hub-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 22px; }
+.hub-card {
+  display: block; background: var(--panel); border: 1px solid var(--line);
+  border-left: 3px solid var(--red); border-radius: 6px; padding: 14px;
+  text-decoration: none; color: var(--text);
+}
+.hub-card:hover { border-color: var(--red); }
+.hub-card-title { display: block; font-family: 'Oswald', sans-serif; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 15px; }
+.hub-card-sub { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+@media (max-width: 720px) { .hub-grid { grid-template-columns: repeat(2, 1fr); } }

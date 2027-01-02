@@ -9,23 +9,41 @@ import { Calendar, RaceDetail } from './pages/Calendar'
 import { Circuit, CircuitDetail } from './pages/Circuit'
 import News from './pages/News'
 import AppAlerts from './pages/AppAlerts'
+import History from './pages/History'
 
-export const NAV = [
+// Important things front, secondary things grouped into sub-menus
+// (user, 2 Jan 2027): Race / Calendar / Standings on top, everything
+// race-weekend together on the Race page itself (current-race hub),
+// and History / News / Circuit / App & alerts under Explore.
+// Hash ids are unchanged so old links work.
+export const NAV_TOP = [
   { id: 'race', label: 'Race' },
-  { id: 'qualifying', label: 'Qualifying' },
-  { id: 'drivers', label: 'Driver status' },
-  { id: 'tyres', label: 'Tyre status' },
-  { id: 'track', label: 'Track status' },
-  { id: 'weather', label: 'Weather' },
-  { id: 'standings', label: 'Standings' },
-  { id: 'result', label: 'Race result' },
-  { id: 'laps', label: 'Lap chart' },
-  { id: 'pits', label: 'Pit stops' },
   { id: 'calendar', label: 'Calendar' },
-  { id: 'circuit', label: 'Circuit' },
-  { id: 'news', label: 'News' },
-  { id: 'app', label: 'App & alerts' }
+  { id: 'standings', label: 'Standings' }
 ]
+export const WEEKEND_ITEMS = [
+      { id: 'qualifying', label: 'Qualifying' },
+      { id: 'drivers', label: 'Driver status' },
+      { id: 'tyres', label: 'Tyre status' },
+      { id: 'track', label: 'Track status' },
+      { id: 'weather', label: 'Weather' },
+      { id: 'laps', label: 'Lap chart' },
+      { id: 'pits', label: 'Pit stops' },
+      { id: 'result', label: 'Race result' }
+]
+export const NAV_GROUPS = [
+  {
+    id: 'explore',
+    label: 'Explore',
+    items: [
+      { id: 'history', label: 'History' },
+      { id: 'news', label: 'News' },
+      { id: 'circuit', label: 'Circuit' },
+      { id: 'app', label: 'App & alerts' }
+    ]
+  }
+]
+export const NAV = [...NAV_TOP, ...WEEKEND_ITEMS, ...NAV_GROUPS.flatMap((g) => g.items)]
 
 function parseHash() {
   const raw = window.location.hash.replace(/^#\/?/, '')
@@ -52,6 +70,7 @@ export default function App() {
   // Re-render once a second so the "updated Xs ago" label stays live.
   const [now, setNow] = useState(Date.now())
   const navRef = useRef(null)
+  const [openGroup, setOpenGroup] = useState(null)
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash())
@@ -89,8 +108,22 @@ export default function App() {
   // Keep the active nav pill visible: scroll it into the centre of the
   // horizontal nav on every route change, so no tab is cut off at an edge.
   useEffect(() => {
+    setOpenGroup(null)
     navRef.current?.querySelector('.nav-pill.active')?.scrollIntoView({ inline: 'center', block: 'nearest' })
   }, [route])
+
+  // Close an open sub-menu on Escape or a tap outside the nav.
+  useEffect(() => {
+    if (!openGroup) return
+    const onKey = (e) => { if (e.key === 'Escape') setOpenGroup(null) }
+    const onTap = (e) => { if (!navRef.current?.contains(e.target)) setOpenGroup(null) }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onTap)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onTap)
+    }
+  }, [openGroup])
 
   const go = (id) => {
     window.location.hash = `#/${id}`
@@ -133,6 +166,8 @@ export default function App() {
         return <CircuitDetail circuitId={route.params[0]} {...props} />
       case 'news':
         return <News {...props} />
+      case 'history':
+        return <History {...props} />
       case 'app':
         return <AppAlerts {...props} />
       default:
@@ -183,18 +218,52 @@ export default function App() {
             </button>
           </div>
         </div>
-        <nav className="nav" aria-label="Sections" ref={navRef}>
-          {NAV.map((n) => (
-            <a
-              key={n.id}
-              href={`#/${n.id}`}
-              className={`nav-pill${activeTop === n.id ? ' active' : ''}`}
-              onClick={(e) => { e.preventDefault(); go(n.id) }}
-            >
-              <span>{n.label}</span>
-            </a>
+        <div ref={navRef}>
+          <nav className="nav" aria-label="Sections">
+            {NAV_TOP.map((n) => (
+              <a
+                key={n.id}
+                href={`#/${n.id}`}
+                className={`nav-pill${activeTop === n.id ? ' active' : ''}`}
+                aria-current={activeTop === n.id ? 'page' : undefined}
+                onClick={(e) => { e.preventDefault(); go(n.id) }}
+              >
+                <span>{n.label}</span>
+              </a>
+            ))}
+            {NAV_GROUPS.map((g) => {
+              const groupActive = g.items.some((i) => i.id === activeTop)
+              const open = openGroup === g.id
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={`nav-pill nav-group${groupActive ? ' active' : ''}${open ? ' open' : ''}`}
+                  aria-haspopup="true"
+                  aria-expanded={open}
+                  onClick={() => setOpenGroup(open ? null : g.id)}
+                >
+                  <span>{g.label} {open ? '▴' : '▾'}</span>
+                </button>
+              )
+            })}
+          </nav>
+          {NAV_GROUPS.filter((g) => g.id === openGroup).map((g) => (
+            <nav key={g.id} className="subnav" aria-label={`${g.label} sections`}>
+              {g.items.map((n) => (
+                <a
+                  key={n.id}
+                  href={`#/${n.id}`}
+                  className={`nav-pill subnav-pill${activeTop === n.id ? ' active' : ''}`}
+                  aria-current={activeTop === n.id ? 'page' : undefined}
+                  onClick={(e) => { e.preventDefault(); go(n.id) }}
+                >
+                  <span>{n.label}</span>
+                </a>
+              ))}
+            </nav>
           ))}
-        </nav>
+        </div>
       </header>
 
       <main className="page">{page}</main>

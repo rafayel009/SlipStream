@@ -1,4 +1,4 @@
-import { jolpica, openf1, get2027SessionsByRound, dhakaTime, raceGaps, shortTeam, currentTeam } from '../lib/api'
+import { jolpica, openf1, get2027SessionsByRound, dhakaTime, raceGaps, shortTeam, currentTeam, fetchJSON, relTime } from '../lib/api'
 import { useData } from '../lib/useData'
 import { SectionTitle, Stat, Chip, Countdown, Loading, ErrorBox, PosChip, StaleNote } from '../components/ui'
 import { CALENDAR_2027 } from '../lib/data'
@@ -24,6 +24,9 @@ export default function Race({ tick }) {
     },
     { deps: [tick], ttlMs: 5 * 60 * 1000 }
   )
+
+  // Latest headlines up front (top 3); full list lives under Explore > News.
+  const { data: news } = useData('news', () => fetchJSON('/api/news'), { deps: [tick], ttlMs: 10 * 60 * 1000 })
 
   // 2027 is current: the hero must show even if the 2026 previous-season
   // feeds are slow or fail, so fall back to empty previous-season data.
@@ -96,6 +99,42 @@ export default function Race({ tick }) {
         </div>
       )}
 
+      <SectionTitle>Current race — everything together</SectionTitle>
+      <div className="panel">
+        <h3>{opener2027.name} · weekend sessions (Dhaka)</h3>
+        {(sessions2027?.[opener2027.round] || []).length > 0 ? (
+          <div className="table-wrap">
+            <table className="data compact"><tbody>
+              {sessions2027[opener2027.round].map((sess) => (
+                <tr key={sess.session_key}>
+                  <td>{sess.session_name}</td>
+                  <td className="num">{dhakaTime(sess.date_start, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                </tr>
+              ))}
+            </tbody></table>
+          </div>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>Session times load from OpenF1 — race Sunday 14 Mar 2027, 21:00 (Dhaka).</p>
+        )}
+      </div>
+      <div className="hub-grid">
+        {[
+          ['qualifying', 'Qualifying', 'Grid & session times'],
+          ['drivers', 'Driver status', 'Live positions'],
+          ['tyres', 'Tyre status', 'Stints & compounds'],
+          ['track', 'Track status', 'Race control'],
+          ['weather', 'Weather', 'Track conditions'],
+          ['laps', 'Lap chart', 'Lap times'],
+          ['pits', 'Pit stops', 'Stops & durations'],
+          ['result', 'Race result', 'Classification']
+        ].map(([id, label, sub]) => (
+          <a key={id} className="hub-card" href={`#/${id}`}>
+            <span className="hub-card-title">{label}</span>
+            <span className="hub-card-sub">{sub} →</span>
+          </a>
+        ))}
+      </div>
+
       <SectionTitle>2027 season</SectionTitle>
       <div className="grid grid-4">
         <Stat label="Season opener" value="Bahrain GP" sub="14 Mar 2027 · 21:00 Dhaka" accent />
@@ -103,6 +142,23 @@ export default function Race({ tick }) {
         <Stat label="Rounds" value={String(CALENDAR_2027.length)} sub="2027 calendar" />
         <Stat label="Finale" value="Abu Dhabi GP" sub="12 Dec 2027" />
       </div>
+
+      {news?.items?.length > 0 && (
+        <>
+          <SectionTitle right={<a href="#/news">All news →</a>}>Latest headlines</SectionTitle>
+          {news.items.slice(0, 3).map((item) => (
+            <div className="news-row" key={item.link}>
+              <div>
+                <div className="news-meta">
+                  <span className="source-chip"><span>{item.source}</span></span>
+                  <span className="news-time">{relTime(item.pubDate)}</span>
+                </div>
+                <h3><a href={item.link} target="_blank" rel="noreferrer">{item.title}</a></h3>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
 
       {latest && (
         <div className="panel">

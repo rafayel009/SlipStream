@@ -50,14 +50,19 @@ export function useData(key, fetcher, { deps = [], ttlMs = 5 * MIN, enabled = tr
       try {
         const value = await fetcherRef.current()
         if (!alive) return
-        writeCacheEntry(key, value)
         const servedStale = consumeStaleServed().length > 0
+        // Never re-stamp a stale-served result as fresh: that made the
+        // next reload treat days-old data as current and skip refetching
+        // (News stuck ~4 days behind, 2 Jan 2027). Keep the old
+        // timestamp so the next tick/reload revalidates again.
+        const stamp = servedStale ? hit?.t ?? Date.now() - ttlMs - 1 : Date.now()
+        writeCacheEntry(key, value, stamp)
         setState({
           data: value,
           loading: false,
           error: null,
           stale: servedStale,
-          updatedAt: Date.now()
+          updatedAt: stamp
         })
       } catch (e) {
         if (!alive) return

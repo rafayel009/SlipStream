@@ -39,17 +39,19 @@ function loadLS() {
 }
 
 function saveLS() {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify(lsCache))
-  } catch {
-    // Quota or private mode — in-memory cache still works.
+  // Quota: evict oldest entries and retry until it fits. A single
+  // evict-half retry is not enough when several large entries remain —
+  // the save then fails every time and localStorage stays frozen at an
+  // old snapshot, so every reload serves days-old data (seen 2 Jan 2027:
+  // News stuck ~4 days behind a fresh /api/news).
+  for (;;) {
     try {
-      // Evict half the oldest entries and try once more.
-      const keys = Object.keys(lsCache).sort((a, b) => (lsCache[a]?.t || 0) - (lsCache[b]?.t || 0))
-      for (const k of keys.slice(0, Math.ceil(keys.length / 2))) delete lsCache[k]
       localStorage.setItem(LS_KEY, JSON.stringify(lsCache))
+      return
     } catch {
-      /* give up on persistence; memory cache remains */
+      const keys = Object.keys(lsCache).sort((a, b) => (lsCache[a]?.t || 0) - (lsCache[b]?.t || 0))
+      if (keys.length <= 1) return // private mode / single huge entry; memory cache remains
+      for (const k of keys.slice(0, Math.max(1, Math.ceil(keys.length / 4)))) delete lsCache[k]
     }
   }
 }
@@ -63,8 +65,8 @@ export function readCacheEntry(key) {
   return e ? { t: e.t, v: e.v } : null
 }
 
-export function writeCacheEntry(key, value) {
-  const entry = { t: Date.now(), v: value }
+export function writeCacheEntry(key, value, t = Date.now()) {
+  const entry = { t, v: value }
   mem.set(key, entry)
   try {
     if (JSON.stringify(value).length <= LS_MAX_ENTRY_BYTES) {
@@ -161,7 +163,11 @@ function revalidateInBackground(url, timeoutMs) {
 
 // The workhorse: returns { value, stale, updatedAt }.
 // - Fresh cache hit: no network at all.
-// - Expired entry: served immediately, refreshed in the background.
+// - Recently expired entry (within 4x TTL): served immediately, refreshed
+//   in the background.
+// - Long-expired entry: fetched and awaited, so a returning visitor never
+//   sees days-old data while a background refresh races their reload;
+//   on failure the expired entry is still served instead of throwing.
 // - No entry: fetched with retries; on failure with an expired entry still
 //   present, that entry is served instead of throwing.
 export async function cachedFetchJSON(url, { timeoutMs = 12000, force = false } = {}) {
@@ -171,9 +177,12 @@ export async function cachedFetchJSON(url, { timeoutMs = 12000, force = false } 
     const hit = readEntry(url)
     if (hit) {
       if (now - hit.t < ttl) return { value: hit.v, stale: false, updatedAt: hit.t }
-      staleServed.add(url)
-      revalidateInBackground(url, timeoutMs)
-      return { value: hit.v, stale: true, updatedAt: hit.t }
+      if (now - hit.t < 4 * ttl) {
+        staleServed.add(url)
+        revalidateInBackground(url, timeoutMs)
+        return { value: hit.v, stale: true, updatedAt: hit.t }
+      }
+      // Long-expired: fall through to the awaited fetch below.
     }
   }
   try {
